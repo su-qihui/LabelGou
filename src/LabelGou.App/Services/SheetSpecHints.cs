@@ -44,9 +44,11 @@ public static class SheetSpecHints
         ("开二", BuiltInSheetSpecs.IdSmall2_160x240),
     };
 
-    /// <summary>一组尺寸：<c>30*40</c> / <c>28×20</c> / <c>16x24</c> 都算（厂里人打星号，也打乘号与字母 x）。</summary>
+    /// <summary>一组尺寸：<c>30*40</c> / <c>28×20</c> / <c>16x24</c> 都算（厂里人打星号，也打乘号与字母 x）。
+    /// 前后各加一道数字边界：不然「1280*2000」会被截出子串「280*200」误认成一开四、
+    /// 「2160*2400」截出「160*240」误认成小一开二——批注里一句分辨率就把纸规悄悄改错。</summary>
     private static readonly Regex SizePattern = new(
-        @"(\d{1,3}(?:\.\d+)?)\s*[*×xX]\s*(\d{1,3}(?:\.\d+)?)", RegexOptions.Compiled);
+        @"(?<!\d)(\d{1,3}(?:\.\d+)?)\s*[*×xX]\s*(\d{1,3}(?:\.\d+)?)(?!\d)", RegexOptions.Compiled);
 
     /// <summary>
     /// 从一句话里认线索。认不到返回 null。

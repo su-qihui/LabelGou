@@ -47,6 +47,25 @@ public class SheetSpecHintTests
         Assert.Equal("30*40", found.Evidence);        // 原话要能回显给他看
     }
 
+    /// <summary>
+    /// 尺寸正则前后要有数字边界：不然长数字串会被截出子串误认成纸规。
+    /// 「1280*2000」截出「280*200」→ 误认一开四；「2160*2400」截出「160*240」→ 误认小一开二。
+    /// 批注里一句分辨率/像素尺寸就把纸规悄悄改错，属生产事故级。判据：这些长串一律认不到。
+    /// </summary>
+    [Theory]
+    [InlineData("1280*2000")]
+    [InlineData("2160*2400")]
+    [InlineData("效果图 1280*2000")]
+    [InlineData("2800*2000")]
+    public void 长数字串不许被截出子串误认成纸规(string text)
+        => Assert.Null(SheetSpecHints.Detect(text));
+
+    [Theory]
+    [InlineData("280*200", BuiltInSheetSpecs.IdCut4_280x200)]     // 毫米直写仍认得
+    [InlineData("160*240", BuiltInSheetSpecs.IdSmall2_160x240)]
+    public void 加了边界后正常的毫米尺寸仍认得(string text, string expected)
+        => Assert.Equal(expected, SheetSpecHints.Detect(text)!.SpecId);
+
     [Fact]
     public void 数据区里那组数字不许当纸规()
     {
