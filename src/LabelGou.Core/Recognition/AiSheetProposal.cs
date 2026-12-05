@@ -1162,8 +1162,11 @@ public sealed record AiSheetProposal(
             if (hit is not null) return (hit.Header, hit.Index);
         }
         var squeezed = text.Replace(" ", string.Empty);
+        // 精确 > 前缀 > 包含（与 TableHealthCheck.TryFillFromInstruction 同一口径，本次全量审计）：
+        // 「装件数」也含「件数」，排在前面时旧包含兜底会错认它——数错张数。前缀优先把「件数CTN」分出来。
         var byHeader = columns.FirstOrDefault(c =>
                 string.Equals(c.Header.Replace(" ", string.Empty), squeezed, StringComparison.OrdinalIgnoreCase))
+            ?? columns.FirstOrDefault(c => c.Header.Replace(" ", string.Empty).StartsWith(squeezed, StringComparison.OrdinalIgnoreCase))
             ?? columns.FirstOrDefault(c => c.Header.Contains(squeezed, StringComparison.OrdinalIgnoreCase));
         return byHeader is null ? (null, null) : (byHeader.Header, byHeader.Index);
     }

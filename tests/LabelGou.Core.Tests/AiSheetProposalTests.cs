@@ -286,6 +286,22 @@ public class AiSheetProposalTests
     }
 
     [Fact]
+    public void 数张数那一列_装件数靠前也按前缀认件数()
+    {
+        // 「装件数」列名也含「件数」。两列都不恰好叫「件数」时，旧包含兜底按列序先命中装件数——
+        // 数错张数（本次全量审计，与导入层 TryFillFromInstruction 同族）。前缀优先认出「件数CTN」。
+        var cols = new[]
+        {
+            new ColumnPortrait(0, "装件数", "装件数 PCS/CTN", null, null, Array.Empty<string>(), 32),
+            new ColumnPortrait(1, "件数CTN", "件数 CTN", null, null, Array.Empty<string>(), 32),
+        };
+
+        var p = AiSheetProposal.Parse("{ \"qtyColumn\": \"件数\" }", cols, 13, AiProposalStage.Layout, Specs);
+
+        Assert.Equal(1, p.Readout.QtyColumnIndex);   // 件数CTN（B 列），不是装件数（A 列）
+    }
+
+    [Fact]
     public void 软件接不住的动作不进问题列表_但留下一句实话()
     {
         const string text = """
