@@ -295,6 +295,10 @@ public static class NumberingEngine
             || !int.TryParse(NumericText.WithoutThousandsSeparators(match.Value), NumberStyles.None, CultureInfo.InvariantCulture, out var count))
             return (1, $"{name}＝「{text}」读不出整数，按 1 张纸处理");
 
+        // 负号守卫：Integer 口径不带符号，「-5」会匹配出「5」，下面的 count<=0 永远拦不到它，
+        // 负箱数就被悄悄读成 5 箱（负重量吞号同族）。负数不是合法的张数，按 1 处理并告警，不静默转正。
+        if (match.Index > 0 && (text[match.Index - 1] == '-' || text[match.Index - 1] == '−'))
+            return (1, $"{name}＝「{text}」是负数，本行按 1 张纸处理");
         if (count <= 0) return (1, $"{name}＝0，按 1 张纸处理");
         if (count > NumberingRule.MaxExpandPerRecord)
             return (NumberingRule.MaxExpandPerRecord,

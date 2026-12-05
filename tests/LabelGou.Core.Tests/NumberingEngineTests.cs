@@ -104,6 +104,25 @@ public class NumberingEngineTests
         Assert.Contains(result.Issues, i => i.Severity == IssueLevel.Warning && i.Message.Contains("截断"));
     }
 
+    /// <summary>
+    /// 负箱数不许被悄悄读成正数：Integer 口径不带符号，「-5」会匹配出「5」，
+    /// 旧写法 count&lt;=0 永远拦不到，于是负数变成 5 箱印出去（负重量吞号同族）。
+    /// 判据：负数按 1 箱处理并留一条告警，而不是展开成 5 箱。
+    /// </summary>
+    [Theory]
+    [InlineData("-5")]
+    [InlineData("−5")]      // U+2212 数学负号，少数导出会用
+    public void 负箱数按一箱处理并告警而不是读成正数(string total)
+    {
+        var records = new[] { Row(1, "A", total: total) };
+
+        var result = NumberingEngine.Apply(records, new NumberingRule { Mode = NumberingMode.ExpandByCartonTotal });
+
+        Assert.Equal(1, result.CartonCount);
+        Assert.Equal(1, result.LabelCount);
+        Assert.Contains(result.Issues, i => i.Severity == IssueLevel.Warning && i.Message.Contains("负数"));
+    }
+
     /// <summary>"12.0" 这种写法以前被 Where(char.IsDigit) 拼成 "120"，十倍箱数就这么印上去了（批次一-1）。</summary>
     [Theory]
     [InlineData("12.0", 12)]
