@@ -371,12 +371,23 @@ public static class TableHealthCheck
         if (wanted.Length == 0) return null;
 
         var source = -1;
+        var best = (Rank: int.MaxValue, Col: int.MaxValue);
         for (var c = 0; c < cut.Headers.Count; c++)
         {
             if (c == target) continue;
             var header = HeaderRowDetector.Normalize(cut.Headers[c]);
             if (header.Length == 0) continue;
-            if (header == wanted || header.Contains(wanted, StringComparison.Ordinal)) { source = c; break; }
+            // 三级优先：恰好等于点名列 > 以点名列开头 > 只是包含。
+            // 旧写法按列序遇到第一个"等于或包含"就停：真表头带英文后缀（「件数\nCTN」→「件数ctn」），
+            // 若「装件数」排在「件数」前面，「张数等于件数」会错填成装件数（每箱个数）而不是件数（箱数）
+            // ——数错张数、印错纸（本次全量审计）。「件数ctn」以「件数」开头、「装件数」只是包含，前缀优先即可分开。
+            var rank = header == wanted ? 0
+                : header.StartsWith(wanted, StringComparison.Ordinal) ? 1
+                : header.Contains(wanted, StringComparison.Ordinal) ? 2
+                : int.MaxValue;
+            if (rank == int.MaxValue) continue;
+            var key = (Rank: rank, Col: c);
+            if (key.CompareTo(best) < 0) { best = key; source = c; }
         }
         if (source < 0) return null;
         if (values.Any(v => v.Text != text)) return null;   // 目标列已装着别的值 → 不覆盖

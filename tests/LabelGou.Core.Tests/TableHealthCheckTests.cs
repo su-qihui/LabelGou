@@ -281,6 +281,28 @@ public class TableHealthCheckTests
     }
 
     [Fact]
+    public void 张数等于件数_装件数排在前面也不许错填成装件数()
+    {
+        // 「装件数」（每箱个数）的列名也含「件数」二字。旧写法按列序取第一个"包含"，
+        // 装件数排在件数前面时，「张数等于件数」会错填成装件数 144 而不是件数 5——数错张数（本次全量审计）。
+        var grid = new List<string[]>
+        {
+            new string[6],
+            new[] { "装件数\nPCS/CTN", "件数\nCTN", "数量\nQTY", "一开四", "", "" },
+        };
+        for (var i = 0; i < 12; i++)
+            grid.Add(new[] { "144", "5", "144", i == 0 ? "张数等于件数" : "", "", "" });
+        grid.Add(new[] { "", "60", "", "", "", "" });
+
+        var cut = HeaderRowDetector.Detect(grid, SheetLayoutChoice.Auto);
+        var f = Assert.Single(TableHealthCheck.Scan(grid, cut), x => x.Kind == HealthKind.SideInstruction);
+        var rule = Assert.Single(f.Fix!.Rules!);
+
+        Assert.Equal(ValueRuleKind.FillColumnFrom, rule.Kind);
+        Assert.Equal(1, rule.SourceColumn);   // 件数（B 列），不是装件数（A 列）
+    }
+
+    [Fact]
     public void 值改写只动视图_把D列填成B列并删掉星号尾巴()
     {
         var rows = new List<IReadOnlyList<string>>
