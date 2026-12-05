@@ -93,12 +93,14 @@ public partial class SimpleSettingsWindow : Window
     private void OnPosterWidthBoxLostFocus(object sender, RoutedEventArgs e)
         => ReadBox(PosterWidthBox, SimpleShellFlow.PosterCardWidth, () => PosterCardWidth, v => PosterCardWidth = v);
 
-    /// <summary>认下来的数夹进取、认不下来的（空/字母/∞）留旧值，两种都把框拨回真正生效的那个数——不许留一个屏幕上没有的数。</summary>
+    /// <summary>认下来的数夹进取、认不下来的（空/字母/∞）留旧值，两种都把框拨回真正生效的那个数——不许留一个屏幕上没有的数。
+    /// 手输的小数先四舍五入成整数再采纳：滑杆本就是整数档（TickFrequency 2/4），显示也按整数（"0" 格式），
+    /// 若留着 56.5 生效却显示 57，屏上数与生效数就对不上（违反本方法自己的口径）。</summary>
     private void ReadBox(TextBox box, Func<double, double> clamp, Func<double> current, Action<double> assign)
     {
         if (_syncing) return;
         if (double.TryParse(box.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
-            assign(clamp(parsed));
+            assign(clamp(Math.Round(parsed, MidpointRounding.AwayFromZero)));
         _syncing = true;
         box.Text = Text(current());
         _syncing = false;

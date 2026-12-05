@@ -1,6 +1,8 @@
 using System;
+using System.Globalization;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using LabelGou.App.Export;
 using LabelGou.App.Services;
 using LabelGou.App.ViewModels;
@@ -72,6 +74,27 @@ public class SimpleSettingsTests
             var second = new SimpleSettingsWindow(vm, dark: true);
             Assert.Equal(96, second.PaperMargin);
             Assert.Equal(200, second.PosterCardWidth);
+            return 0;
+        });
+
+    /// <summary>
+    /// 手输小数：生效值必须与框里显示的数一致。滑杆是整数档、显示按整数（"0" 格式），
+    /// 旧写法留着 56.5 生效却显示 57，屏上数与生效数对不上（违反 ReadBox 自己的口径）。
+    /// 判据：输 56.5 失焦后，生效值取整成 57，且框里显示的也是 57。
+    /// </summary>
+    [Fact]
+    public void 手输小数取整后生效值与框里显示的数一致()
+        => OnSta(() =>
+        {
+            var vm = new MainViewModel(TestEnvironment.NewTempUiStateStore());
+            var win = new SimpleSettingsWindow(vm, dark: false);
+            var box = (TextBox)win.FindName("PaperMarginBox");
+            box.Text = "56.5";
+            box.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+
+            Assert.Equal(57, win.PaperMargin);                       // 生效值取整
+            Assert.Equal("57", box.Text);                            // 框里显示的也是那个数
+            Assert.Equal(win.PaperMargin, double.Parse(box.Text, CultureInfo.InvariantCulture));
             return 0;
         });
 
