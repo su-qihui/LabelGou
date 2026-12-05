@@ -799,7 +799,9 @@ public static class XlsxTableReader
                 return dt switch
                 {
                     _ when dt.TimeOfDay == TimeSpan.Zero => dt.ToString("yyyy/M/d", CultureInfo.InvariantCulture),
-                    _ when dt.Date == new DateTime(1899, 12, 31) => dt.ToString("H:mm", CultureInfo.InvariantCulture),
+                    // 纯时间格（Excel 存成一天的小数 0<序列<1）：OADate 0 = 1899-12-30，不是 12-31。
+                    // 旧锚点写成 1899-12-31 永远对不上，12:30 被印成 "1899/12/30 12:30"（本次全量审计修）。
+                    _ when dt.Date == new DateTime(1899, 12, 30) => dt.ToString("H:mm", CultureInfo.InvariantCulture),
                     _ => dt.ToString("yyyy/M/d H:mm", CultureInfo.InvariantCulture),
                 };
             }

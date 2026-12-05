@@ -190,6 +190,25 @@ public class XlsxTableReaderTests
     }
 
     [Fact]
+    public void 纯时间格式单元格不带上1899年的假日期()
+    {
+        // Excel 把"12:30"这种纯时间存成一天的小数（0.5208333…），而 OADate 0 = 1899-12-30。
+        // 旧判据拿 1899-12-31 当"纯时间"锚点，永远对不上 0<序列<1 的真时间格，
+        // 于是 12:30 被印成 "1899/12/30 12:30"——交期时间那一列整列带上假日期（本次全量审计）。
+        var rows = new List<IReadOnlyList<string>>
+        {
+            new[] { "交期时间" },
+            new[] { "n:0.5208333333333333" },   // 12:30
+        };
+        var path = XlsxFixture.WriteToTempFile(
+            XlsxFixture.Build(rows, timeCells: new[] { "A2" }), "time-only.xlsx");
+
+        var grid = XlsxTableReader.ReadRawGrid(path);
+
+        Assert.Equal("12:30", grid[1][0]);
+    }
+
+    [Fact]
     public void 数值按单元格格式补齐小数位()
     {
         var rows = new List<IReadOnlyList<string>>
