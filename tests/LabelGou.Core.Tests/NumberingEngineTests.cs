@@ -123,6 +123,25 @@ public class NumberingEngineTests
         Assert.Contains(result.Issues, i => i.Severity == IssueLevel.Warning && i.Message.Contains("负数"));
     }
 
+    /// <summary>
+    /// 「已按规则重排 N 条原本带件号的记录」只该数数据里真带件号的行。
+    /// RecordMapper.Map 没绑件号列时按行序兜底填 Rule 来源的号，旧写法拿 Has() 当判据，
+    /// 最常见的无件号列表会被整批虚报成「原本带件号」。判据：兜底号不算，真数据号才算。
+    /// </summary>
+    [Fact]
+    public void 重排计数只数数据里的件号不把兜底号算进去()
+    {
+        // 三行全是 Map 兜底的 Rule 号（表里没件号列）→ 一条都不该被说成「原本带件号」
+        var allRule = new[] { RuleFilled(1, "3"), RuleFilled(2, "3"), RuleFilled(3, "3") };
+        var r1 = NumberingEngine.Apply(allRule, new NumberingRule { Mode = NumberingMode.ForceSequence });
+        Assert.DoesNotContain(r1.Issues, i => i.Message.Contains("重排"));
+
+        // 一行真数据号 + 一行兜底号 → 只报 1 条
+        var mixed = new[] { Row(1, "A", cartonNo: "50"), RuleFilled(2, "3") };
+        var r2 = NumberingEngine.Apply(mixed, new NumberingRule { Mode = NumberingMode.ForceSequence });
+        Assert.Contains(r2.Issues, i => i.Severity == IssueLevel.Info && i.Message.Contains("重排 1 条"));
+    }
+
     /// <summary>"12.0" 这种写法以前被 Where(char.IsDigit) 拼成 "120"，十倍箱数就这么印上去了（批次一-1）。</summary>
     [Theory]
     [InlineData("12.0", 12)]

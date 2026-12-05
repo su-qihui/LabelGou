@@ -332,7 +332,10 @@ public static class NumberingEngine
         var entries = new List<GroupEntry>(records.Count);
         for (var i = 0; i < records.Count; i++)
         {
-            entries.Add(new GroupEntry(i, cartonsPerRecord[i], records[i].Has(MarkFieldKey.CartonNo)));
+            // 「原本带件号」只认数据里的值，与 KeepData 补号、重排计数同一把尺子（HasRowNumber）：
+            // RecordMapper.Map 没绑件号列时会按行序兜底填一个 Rule 来源的号，拿 Has() 当判据
+            // 会把这批兜底号也算进「已按规则重排 N 条原本带件号的记录」，最常见的无件号列表整批虚报。
+            entries.Add(new GroupEntry(i, cartonsPerRecord[i], HasRowNumber(records[i], MarkFieldKey.CartonNo)));
         }
 
         if (rule.Scope != NumberingScope.PerGroup || rule.GroupByField is null)
