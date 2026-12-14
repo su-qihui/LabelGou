@@ -31,6 +31,19 @@ public class AiColumnMappingTests
         new ColumnPortrait(8, "一开四", "一开四", null, null, new[] { "1" }, 17),
     };
 
+    // ───────────────────────── 提示词：字面照抄 ─────────────────────────
+
+    [Fact]
+    public void 排版提示词里钉死了字面照抄_单位不许丢()
+    {
+        // 2026-12-14 实测：参照里写着「G. W: 16.37KG」，AI 排出来成了「G. W : {{col:G. W}}」——单位没了。
+        var read = AiSheetProposal.Parse("""{"facts": []}""", SuoranColumns, 18, AiProposalStage.Read, Specs);
+        var text = AiSheetProposalPrompt.BuildLayout("（画像）", Specs, 18, read, "140 × 100 mm", 0);
+
+        Assert.Contains("字面照抄", text);
+        Assert.Contains("单位", text);
+    }
+
     // ───────────────────────── ① 张数列 ─────────────────────────
 
     [Fact]

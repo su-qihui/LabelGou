@@ -239,16 +239,20 @@ public static class AiSheetProposalPrompt
               + "并在 warnings 里自报这是**无参照猜测版**，让老板知道要核。\n"
             : $"表里抄标签的那一块在 {source}：照它抄了哪几行、什么顺序、哪行加粗居中排出来；"
               + "哪一行其实是某一列的值就写成占位符。有几行看不清也照你看见的排，在 reason 里说哪几行没看清。\n");
+        // 2026-12-14 实测：参照里写着「G. W: 16.37KG」，排出来成了「G. W : {{col:G. W}}」——单位没了。
+        // 上面那句只说了"抄哪几行、什么顺序"，没说字面要一字不差，模型就把值前后那些字当成可省的了。
+        sb.Append("**字面照抄，一个字不许少**：参照（图或那一块）里写的单位（KG / KGS / PCS / cm）、冒号、连接符（x、*、-）都照抄；\n"
+                + "只有「这一截其实是表里某一列的值」才把它换成占位符，值前后那些字原样留着。\n");
 
         sb.Append("\n只回这样一个 JSON 对象（**不要**再报 dataCols / hasHeader / headerRow / totalRows / ")
           .Append("mappings / qtyColumn / templateSource——那些上一步定了，报了软件也按上一步的算）：\n");
         sb.Append("{\n");
         sb.Append("  \"rows\": [ { \"content\": \"BOLAROM\" },\n");
         sb.Append("             { \"content\": \"Item no：{{col:B}}\" },\n");
-        sb.Append("             { \"content\": \"QTY：{{col:C}} pcs\" } ],\n");
-        sb.Append("              // 模板逐行：只写**印什么字**，顺序照标签上从上到下。\n");
-        sb.Append("              // 哪一行是表里某一列的值，就写 {{col:列号}}（A/B/C…，按这张表真有的列写）——直接指列最不会认错；\n");
-        sb.Append("              // 写 {{col:表头原样}} 也行（表头带换行就照原样抄）。\n");
+        sb.Append("             { \"content\": \"QTY：{{col:QTYS}} pcs\" } ],\n");
+        sb.Append("              // 模板逐行：只写**印什么字**，顺序照标签上从上到下；照参照抄时单位、冒号、连接符一个字不许少。\n");
+        sb.Append("              // 哪一行是表里某一列的值，写 {{col:表头原样}} 或 {{col:列号}}（A/B/C…）都行：\n");
+        sb.Append("              // 表头那种人一眼看得懂、换一张表列序变了也不怕；列号那种不用抄表头。\n");
         sb.Append("              // **不许**拿 {{CartonNo}}、{{CartonTotal}}、{{NoX}}、{{NoXofY}}、{{RowIndex}} 这些会随张数变的号去印某一列的值：\n");
         sb.Append("              // 它们是软件按张数编的流水号/整批总数，写上去印出来的就不是表里的数（第一张 1、第二张 2）。\n");
         sb.Append("              // 只有「件号 / No.x of y」那一行才用它们。\n");
