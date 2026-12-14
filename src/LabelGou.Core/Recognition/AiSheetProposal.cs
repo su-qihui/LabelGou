@@ -241,25 +241,30 @@ public sealed record AiSheetProposal(
     private static void ApplyItemNoTail(
         RowLayoutSpec spec, IReadOnlyList<AiFieldBinding> mappings, bool yes, List<string> extra)
     {
-        var header = mappings.FirstOrDefault(m => m.Field == MarkFieldKey.ItemNo)?.ColumnHeader;
-        if (string.IsNullOrWhiteSpace(header))
+        var binding = mappings.FirstOrDefault(m => m.Field == MarkFieldKey.ItemNo);
+        if (binding is null || string.IsNullOrWhiteSpace(binding.ColumnHeader))
         {
             extra.Add("货号那一列它没报过绑定，* 号这条改不了——排版落地后你在「② 连接字段」里连上货号，再回来点这条");
             return;
         }
-        var colToken = "{{col:" + header + "}}";
+        var header = binding.ColumnHeader;
+        // 模板里的列现在一律按列号写（2026-12-14），所以两种写法都要认：
+        // 换过去时写列号（与 AI 新出的版式同一口径），换回来时表头/列号两种都收。
+        var letterToken = "{{col:" + HeaderRowDetector.ColumnLetter(binding.ColumnIndex) + "}}";
+        var headerToken = "{{col:" + header + "}}";
         var changed = 0;
         foreach (var row in spec.Rows)
         {
             if (yes && row.Content.Contains("{{ItemNo}}", StringComparison.OrdinalIgnoreCase))
             {
-                row.Content = row.Content.Replace("{{ItemNo}}", colToken);
+                row.Content = row.Content.Replace("{{ItemNo}}", letterToken);
                 changed++;
             }
-            else if (!yes && row.Content.Contains(colToken, StringComparison.OrdinalIgnoreCase))
+            else if (!yes)
             {
-                row.Content = row.Content.Replace(colToken, "{{ItemNo}}");
-                changed++;
+                var before = row.Content;
+                row.Content = row.Content.Replace(headerToken, "{{ItemNo}}").Replace(letterToken, "{{ItemNo}}");
+                if (!string.Equals(before, row.Content, StringComparison.Ordinal)) changed++;
             }
         }
         extra.Add(changed == 0
@@ -532,15 +537,14 @@ public sealed record AiSheetProposal(
     /// <summary>一行里的一个占位符 → 它到底要填哪一列（对不上就带 ⚠，不装作对得上）。</summary>
     private string DescribePlaceholder(string key, IReadOnlyList<ColumnPortrait>? columns)
     {
-        // {{col:表头}} 是直取某一列，不经过字段
+        // {{col:…}} 是直取某一列，不经过字段（表头占先：表头认不到才按列号认——2026-12-14 起模板里一律写列号）
         if (key.StartsWith("col:", StringComparison.OrdinalIgnoreCase))
         {
-            var header = key[4..].Trim();
-            var hit = columns?.FirstOrDefault(c =>
-                string.Equals(c.Header.Trim(), header, StringComparison.OrdinalIgnoreCase));
-            if (columns is null || columns.Count == 0) return $"{header}（这次没拿到列清单，核不了）";
+            var token = key[4..].Trim();
+            if (columns is null || columns.Count == 0) return $"{token}（这次没拿到列清单，核不了）";
+            var hit = TablePortrait.ResolveColumn(columns, token);
             return hit is null
-                ? $"⚠「{header}」这一列表里没有"
+                ? $"⚠「{token}」这一列表里没有"
                 : $"{hit.Header}（{HeaderRowDetector.ColumnLetter(hit.Index)}列）";
         }
 
@@ -675,11 +679,14 @@ public sealed record AiSheetProposal(
     private static string ColumnHint(string key, IReadOnlyList<ColumnPortrait>? columns)
     {
         if (columns is null) return "{{" + key + "}}";
-        var name = key.StartsWith("col:", StringComparison.OrdinalIgnoreCase) ? key[4..].Trim() : key;
-        var hit = columns.FirstOrDefault(c => string.Equals(c.Header, name, StringComparison.OrdinalIgnoreCase))
-            ?? (key.StartsWith("col:", StringComparison.OrdinalIgnoreCase)
-                ? null
-                : columns.FirstOrDefault(c => string.Equals(c.BoundField, key, StringComparison.OrdinalIgnoreCase)));
+        if (key.StartsWith("col:", StringComparison.OrdinalIgnoreCase))
+        {
+            // 模板里的列现在一律写列号（2026-12-14），表头那种老写法也还认；认不到就原样留着，不假装认得出。
+            var column = TablePortrait.ResolveColumn(columns, key[4..].Trim());
+            return column is null ? "{{" + key + "}}" : $"({HeaderRowDetector.ColumnLetter(column.Index)}列)";
+        }
+        var hit = columns.FirstOrDefault(c => string.Equals(c.Header, key, StringComparison.OrdinalIgnoreCase))
+            ?? columns.FirstOrDefault(c => string.Equals(c.BoundField, key, StringComparison.OrdinalIgnoreCase));
         return hit is null ? "{{" + key + "}}" : $"({HeaderRowDetector.ColumnLetter(hit.Index)}列)";
     }
 

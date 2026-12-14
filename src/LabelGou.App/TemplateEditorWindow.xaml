@@ -171,7 +171,8 @@
                         <TextBlock Text="插入字段到标签：" Style="{StaticResource Hint}" />
                         <ComboBox ItemsSource="{Binding FieldOptions}"
                                   SelectedItem="{Binding SelectedFieldOption}"
-                                  DisplayMemberPath="Display" MaxDropDownHeight="320" Margin="0,4,0,0" />
+                                  DisplayMemberPath="Display" MaxDropDownHeight="320" Margin="0,4,0,0"
+                                  ToolTip="「表格 A列 · 表头」＝按 Excel 列号直取那一列（插进去是 {{col:A}}）。&#10;列号不用抄表头、不会写错；但换一张列序不同的表，它会取到别的列——换表后自己核一眼。&#10;另一种写法是手输 {{col:表头原样}}：按列名取，列序变了也不怕，表头改了名会报「无数据」而不是印错列；需要时再用。" />
                         <Button Content="插入选中字段" Command="{Binding InsertFieldCommand}"
                                 CommandParameter="{Binding SelectedFieldOption.Token}" Margin="0,6,0,0"
                                 HorizontalAlignment="Stretch" MinWidth="0" />

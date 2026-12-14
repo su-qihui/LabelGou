@@ -194,6 +194,26 @@ public static class TablePortrait
         return null;
     }
 
+    /// <summary>
+    /// 认这一列：<strong>表头占先</strong>——先按表头（原样 / 去首尾空白 / 折平显示名）认，
+    /// 都认不到才按 Excel 列号（A/B/C…，也认 Z/AA）认。认不到返回 null。
+    /// <para>为什么列号排最后：真有一列表头就叫 "B" 时那个键归它（第 99 棒钉的规矩，一个键不许有两个意思）。
+    /// 2026-12-14 起模板里的列一律按列号写，所以认列这条路得两条都收。</para>
+    /// </summary>
+    public static ColumnPortrait? ResolveColumn(IReadOnlyList<ColumnPortrait>? columns, string? token)
+    {
+        if (columns is null || columns.Count == 0 || string.IsNullOrWhiteSpace(token)) return null;
+        var wanted = token.Trim();
+
+        var header = ResolveHeader(columns, wanted);
+        if (header is not null)
+            return columns.FirstOrDefault(c => string.Equals(c.Header, header, StringComparison.Ordinal));
+
+        if (wanted.Length is < 1 or > 2 || !wanted.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z')) return null;
+        return columns.FirstOrDefault(c =>
+            string.Equals(HeaderRowDetector.ColumnLetter(c.Index), wanted, StringComparison.OrdinalIgnoreCase));
+    }
+
     private static string Shrink(string text)
         => text.Length <= MaxSampleChars ? text : text[..MaxSampleChars] + "…";
 }

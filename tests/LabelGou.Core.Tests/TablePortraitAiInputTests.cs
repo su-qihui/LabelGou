@@ -213,16 +213,18 @@ public class TablePortraitAiInputTests
     }
 
     [Fact]
-    public void 模型写的折平列名会被折算成真表头并写明补全()
+    public void 模型写的折平列名会按列号写回去并留痕()
     {
+        // 2026-12-14 用户钉死「写死 {{col:D}} 列号方式并且丢弃这种」：表头那串字要一字不差地抄，
+        // 抄错这一行整行就没了；所以认到是哪一列之后一律写列号。
         var columns = TablePortrait.Build(VendorTable(), Bound);
 
         var p = RowLayoutJsonParser.Parse(
             """{"rows":[{"content":"Ctns：{{col:件数 / CTN}}件"}]}""", columns);
 
         Assert.True(p.HasSpec, string.Join("；", p.Errors));
-        Assert.Equal("Ctns：{{col:件数\nCTN}}件", p.Spec!.Rows[0].Content);   // 带换行的原样，渲染端认这个
-        Assert.Contains(p.Notes, n => n.Contains("已按表头原样补全"));
+        Assert.Equal("Ctns：{{col:B}}件", p.Spec!.Rows[0].Content);   // 认到是 B 列，写列号
+        Assert.Contains(p.Notes, n => n.Contains("已按列号写成"));
     }
 
     [Fact]
@@ -234,7 +236,7 @@ public class TablePortraitAiInputTests
             """{"rows":[{"content":"流水号：{{col:流水号}} 张数：{{col:打印张数}}"}]}""", columns);
 
         Assert.True(p.HasSpec);
-        Assert.Contains("{{col:流水号}}", p.Spec!.Rows[0].Content);            // 没连上的列照样能取
+        Assert.Contains("{{col:A}}", p.Spec!.Rows[0].Content);                 // 没连上的列照样能取（按列号写回去）
         Assert.DoesNotContain("打印张数", p.Spec.Rows[0].Content);             // 表里没有的不许印
         Assert.Contains(p.Notes, n => n.Contains("在这张表里找不到") && n.Contains("打印张数"));
     }

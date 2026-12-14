@@ -181,10 +181,10 @@ public static class RowLayoutJsonParser
     /// <summary>
     /// 只留白名单字段与固定文字：模型造的 <c>{{Foo}}</c> 会被 <see cref="TemplateValidator"/> 判 Error 拒入库，
     /// 与其让用户对着一条看不懂的红字，不如在这里剥掉并写明剥了谁。
-    /// <para><c>{{col:列名}}</c> 多一步：先把它对上真表头（<see cref="TablePortrait.ResolveHeader"/>），
-    /// 对不上就剥掉——放行一个表里根本没有的列名，等于让模型编造数据。
-    /// <strong>列号也收</strong>（<c>{{col:D}}</c>，2026-12-14 用户要 AI 直接按列号映射），
-    /// 但<strong>表头占先</strong>：真有一列表头就叫 "B" 时那个键归它，列号只补空缺。</para>
+    /// <para><c>{{col:…}}</c> 多一步：先认出是哪一列（<see cref="ResolveColumnForToken"/>，表头占先），
+    /// 认不到就剥掉——放行一个表里根本没有的列，等于让模型编造数据。
+    /// 认到了<strong>一律按列号写回去</strong>（<see cref="CanonicalColumnToken"/>；2026-12-14 用户钉死
+    /// 「写死 {{col:D}} 列号方式并且丢弃这种」——表头那串字要一字不差地抄，抄错这一行整行就没了）。</para>
     /// <para><strong>会跳的号不许印某一列的值</strong>（<see cref="EngineOwnedTokens"/>）：
     /// 这一行的字面写着表里某一列（"CTN : {{CartonNo}}"）时，改成取那一列——
     /// 用户 12-14 那份模板就是这样印成了第一张 1、第二张 2，而表里 CTN 明明都是 1。</para>
@@ -216,13 +216,20 @@ public static class RowLayoutJsonParser
                 if (token.StartsWith("col:", StringComparison.OrdinalIgnoreCase))
                 {
                     var name = token[4..].Trim();
-                    var header = TablePortrait.ResolveHeader(columns, name) ?? ResolveLetterHeader(columns, name);
-                    if (header is not null)
+                    var column = ResolveColumnForToken(columns, name);
+                    if (column is not null)
                     {
-                        // 写成表头原样（可能带换行）：渲染端查的就是 col: + 原样表头。
-                        sb.Append("{{col:").Append(header).Append("}}");
-                        if (!string.Equals(header, name, StringComparison.Ordinal))
-                            notes.Add($"它写的列「{name}」已按表头原样补全（列号或折平的显示名 ↔ 带换行的真表头）。");
+                        // 一律按列号写（2026-12-14 用户钉死）：表头那串字要一字不差地抄，抄错这一行整行就没了；
+                        // 列号不用抄。列号被别的列的表头占了才退回表头原样——一个键不许有两个意思。
+                        var canonical = CanonicalColumnToken(columns!, column);
+                        sb.Append("{{").Append(canonical).Append("}}");
+                        if (!string.Equals(canonical, "col:" + name, StringComparison.OrdinalIgnoreCase))
+                        {
+                            var letter = HeaderRowDetector.ColumnLetter(column.Index);
+                            notes.Add(canonical == "col:" + letter
+                                ? $"它写的列「{name}」已按列号写成 {letter} 列（{ColumnLabel.SingleLine(column.Header)}）。"
+                                : $"它写的列「{name}」只能按表头原样写：它的列号 {letter} 被另一列的表头占了。");
+                        }
                     }
                     else if (columns is null)
                     {
@@ -239,10 +246,10 @@ public static class RowLayoutJsonParser
                 {
                     if (EngineOwnedTokens.Contains(token) && named.Count == 1)
                     {
-                        var header = named[0].Header;
-                        sb.Append("{{col:").Append(header).Append("}}");
+                        var column = named[0];
+                        sb.Append("{{").Append(CanonicalColumnToken(columns!, column)).Append("}}");
                         if (told.Add(token))
-                            notes.Add($"这一行原本写的是「{{{{{token}}}}}」（随张数变的号），已改成取「{ColumnLabel.SingleLine(header)}」这一列的值。");
+                            notes.Add($"这一行原本写的是「{{{{{token}}}}}」（随张数变的号），已改成取「{ColumnLabel.SingleLine(column.Header)}」这一列的值。");
                     }
                     else
                     {
@@ -333,16 +340,25 @@ public static class RowLayoutJsonParser
     }
 
     /// <summary>
-    /// <c>col:</c> 后面写的是 Excel 列号（A/B/C…，也认 Z/AA）时对回那一列的真表头。
-    /// <para>只在上层按表头没认到时才轮到它——<strong>表头占先</strong>：真有一列表头就叫 "B" 时那个键归它。</para>
+    /// 认这一列：<strong>表头占先</strong>——先按表头（原样 / 去首尾空白 / 折平显示名）认，
+    /// 都认不到才按 Excel 列号（A/B/C…，也认 Z/AA）认。认不到返回 null。
+    /// <para>为什么列号排最后：真有一列表头就叫 "B" 时那个键归它（第 99 棒钉的规矩，一个键不许有两个意思）。</para>
     /// </summary>
-    private static string? ResolveLetterHeader(IReadOnlyList<ColumnPortrait>? columns, string name)
+    private static ColumnPortrait? ResolveColumnForToken(IReadOnlyList<ColumnPortrait>? columns, string name)
+        => TablePortrait.ResolveColumn(columns, name);
+
+    /// <summary>
+    /// 这一列的规范写法：<strong>列号</strong>（2026-12-14 用户钉死「写死 {{col:D}} 列号方式并且丢弃这种」——
+    /// 表头那串字要一字不差地抄，抄错这一行整行就没了；列号不用抄）。
+    /// <para>列号被<strong>另一列</strong>的表头占了（真有一列表头就叫 "D"）时，这一列只能退回表头原样，
+    /// 不然同一个键在这张表里就有两个意思。</para>
+    /// </summary>
+    private static string CanonicalColumnToken(IReadOnlyList<ColumnPortrait> columns, ColumnPortrait column)
     {
-        if (columns is null || columns.Count == 0) return null;
-        var text = name.Trim();
-        if (text.Length is < 1 or > 2 || !text.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z')) return null;
-        return columns.FirstOrDefault(c =>
-            string.Equals(HeaderRowDetector.ColumnLetter(c.Index), text, StringComparison.OrdinalIgnoreCase))?.Header;
+        var letter = HeaderRowDetector.ColumnLetter(column.Index);
+        var shadowed = columns.Any(c => c.Index != column.Index
+            && string.Equals((c.Header ?? string.Empty).Trim(), letter, StringComparison.OrdinalIgnoreCase));
+        return shadowed ? "col:" + column.Header : "col:" + letter;
     }
 
     /// <summary>把 JSON 对象按别名表收进一张字典；认不出的键忽略（模型爱加没用的键）。</summary>
@@ -529,8 +545,8 @@ public static class RowLayoutPrompt
         if (hasPortrait)
         {
             sb.Append("\n【整张表原样摊开（含没连上的列）】：\n").Append(tablePortrait!.TrimEnd()).Append('\n');
-            sb.Append("\n表里每一列都能直取：写 {{col:列名}}（照那一行里的字原样抄，包括大小写与冒号，不要自己翻译或改字）")
-              .Append("或 {{col:列号}}（A/B/C…）都行——列名那种人一眼看得懂、换一张表列序变了也不怕；列号那种不用抄表头。")
+            sb.Append("\n表里每一列都能直取，**一律写 {{col:列号}}**（A/B/C…，按上面摊开的那一行的列号写），不要写 {{col:列名}}：")
+              .Append("列名那串字要一字不差地抄（带换行、双空格、冒号），抄错这一行整行就没了；列号不用抄。")
               .Append("**不许**拿 {{CartonNo}}、{{CartonTotal}}、{{NoX}}、{{NoXofY}}、{{RowIndex}} 这些会随张数变的号去印某一列的值——")
               .Append("它们是软件按张数编的流水号/整批总数，印出来的就不是表里的数（第一张 1、第二张 2）；")
               .Append("只有「件号 / No.x of y」那一行才用它们。\n");

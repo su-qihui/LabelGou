@@ -158,7 +158,7 @@ public class AiColumnMappingTests
         var proposal = RowLayoutJsonParser.Parse(text, SuoranColumns);
 
         Assert.True(proposal.HasSpec, string.Join("；", proposal.Errors));
-        Assert.Equal("CTN :  {{col:CTN}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.Equal("CTN :  {{col:D}}", Assert.Single(proposal.Spec!.Rows).Content);
         Assert.Contains(proposal.Notes, n => n.Contains("CartonNo") && n.Contains("CTN"));
     }
 
@@ -169,7 +169,7 @@ public class AiColumnMappingTests
 
         var proposal = RowLayoutJsonParser.Parse(text, SuoranColumns);
 
-        Assert.Equal("CTN : {{col:CTN}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.Equal("CTN : {{col:D}}", Assert.Single(proposal.Spec!.Rows).Content);
     }
 
     [Fact]
@@ -226,16 +226,30 @@ public class AiColumnMappingTests
         Assert.Contains(p.Mappings, m => m.Field == MarkFieldKey.CartonNo);
     }
 
-    // ───────────────────────── ③ AI 可以直接写列号 ─────────────────────────
+    // ───────────────────────── ③ 一律按列号写 ─────────────────────────
 
     [Fact]
-    public void AI写列号_按列号对回真表头()
+    public void AI写列号_原样留着不折腾()
     {
         const string text = """{"rows": [ { "content": "CTN : {{col:D}}" } ]}""";
 
         var proposal = RowLayoutJsonParser.Parse(text, SuoranColumns);
 
-        Assert.Equal("CTN : {{col:CTN}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.Equal("CTN : {{col:D}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.DoesNotContain(proposal.Notes, n => n.Contains("已按列号写成"));
+    }
+
+    [Fact]
+    public void AI写表头_折成列号并留痕()
+    {
+        // 用户 2026-12-14 钉死：「写死 {{col:D}} 列号方式并且丢弃这种」——
+        // 表头那串字要一字不差地抄（带换行、双空格、冒号），抄错这一行整行就没了。
+        const string text = """{"rows": [ { "content": "CTN : {{col:CTN}}" } ]}""";
+
+        var proposal = RowLayoutJsonParser.Parse(text, SuoranColumns);
+
+        Assert.Equal("CTN : {{col:D}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.Contains(proposal.Notes, n => n.Contains("D 列") && n.Contains("CTN"));
     }
 
     [Fact]
@@ -250,9 +264,9 @@ public class AiColumnMappingTests
     }
 
     [Fact]
-    public void 表头就叫B时_列号不许顶掉那一列()
+    public void 表头就叫B时_认的是那一列_再按它的列号写()
     {
-        // 第 99 棒钉的「表头占先」：一个键在一张表里不许有两个意思。
+        // 第 99 棒钉的「表头占先」：真有一列表头就叫 B 时，写 {{col:B}} 指的是那一列（第 1 列）。
         var cols = new[]
         {
             new ColumnPortrait(0, "B", "B", null, null, new[] { "表头那列的值" }, 1),
@@ -262,6 +276,22 @@ public class AiColumnMappingTests
 
         var proposal = RowLayoutJsonParser.Parse(text, cols);
 
-        Assert.Equal("V : {{col:B}}", Assert.Single(proposal.Spec!.Rows).Content);
+        Assert.Equal("V : {{col:A}}", Assert.Single(proposal.Spec!.Rows).Content);   // 那一列的列号是 A
+    }
+
+    [Fact]
+    public void 列号被另一列的表头占了_这一列只能按表头原样写()
+    {
+        // 第一列表头就叫 B，第二列的列号也是 B —— 一个键不许有两个意思，第二列只能退回表头原样。
+        var cols = new[]
+        {
+            new ColumnPortrait(0, "B", "B", null, null, new[] { "表头那列的值" }, 1),
+            new ColumnPortrait(1, "件数", "件数", null, null, new[] { "5" }, 1),
+        };
+        const string text = """{"rows": [ { "content": "V : {{col:件数}}" } ]}""";
+
+        var proposal = RowLayoutJsonParser.Parse(text, cols);
+
+        Assert.Equal("V : {{col:件数}}", Assert.Single(proposal.Spec!.Rows).Content);
     }
 }

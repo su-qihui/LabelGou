@@ -416,7 +416,9 @@ public class AiChangeTests
             StarColumns, 13, AiProposalStage.Layout, null, null, answered);
         var merged = AiSheetProposal.MergeLayout(answered, layout);
 
-        Assert.Contains("{{col:ITEM NO}}", merged.Layout!.Rows[0].Content, StringComparison.Ordinal);   // 一个字没动
+        // 解析时就按列号写好了（{{col:A}}，2026-12-14 起一律写列号）；不知道货号是哪一列，MergeLayout 一个字不许动。
+        Assert.Contains("{{col:A}}", merged.Layout!.Rows[0].Content, StringComparison.Ordinal);
+        Assert.DoesNotContain("{{ItemNo}}", merged.Layout.Rows[0].Content, StringComparison.Ordinal);
         Assert.Contains(merged.Notes, n => n.Contains("改不了"));
     }
 
