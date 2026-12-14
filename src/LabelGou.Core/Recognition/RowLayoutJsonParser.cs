@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using LabelGou.Core.Data;
 using LabelGou.Core.Marks;
 using LabelGou.Core.Templates;
 
@@ -181,7 +182,12 @@ public static class RowLayoutJsonParser
     /// 只留白名单字段与固定文字：模型造的 <c>{{Foo}}</c> 会被 <see cref="TemplateValidator"/> 判 Error 拒入库，
     /// 与其让用户对着一条看不懂的红字，不如在这里剥掉并写明剥了谁。
     /// <para><c>{{col:列名}}</c> 多一步：先把它对上真表头（<see cref="TablePortrait.ResolveHeader"/>），
-    /// 对不上就剥掉——放行一个表里根本没有的列名，等于让模型编造数据。</para>
+    /// 对不上就剥掉——放行一个表里根本没有的列名，等于让模型编造数据。
+    /// <strong>列号也收</strong>（<c>{{col:D}}</c>，2026-12-14 用户要 AI 直接按列号映射），
+    /// 但<strong>表头占先</strong>：真有一列表头就叫 "B" 时那个键归它，列号只补空缺。</para>
+    /// <para><strong>会跳的号不许印某一列的值</strong>（<see cref="EngineOwnedTokens"/>）：
+    /// 这一行的字面写着表里某一列（"CTN : {{CartonNo}}"）时，改成取那一列——
+    /// 用户 12-14 那份模板就是这样印成了第一张 1、第二张 2，而表里 CTN 明明都是 1。</para>
     /// </summary>
     private static string SanitizeTokens(string? raw, List<string> notes, IReadOnlyList<ColumnPortrait>? columns)
     {
@@ -191,6 +197,9 @@ public static class RowLayoutJsonParser
             notes.Add($"有一行 {text.Length} 字太长了（唛头一行放不下），截到 {MaxContentChars} 字。");
             text = text[..MaxContentChars];
         }
+
+        var named = FindColumnsNamedInRow(text, columns);
+        var told = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         var sb = new System.Text.StringBuilder(text.Length);
         for (var i = 0; i < text.Length; i++)
@@ -207,13 +216,13 @@ public static class RowLayoutJsonParser
                 if (token.StartsWith("col:", StringComparison.OrdinalIgnoreCase))
                 {
                     var name = token[4..].Trim();
-                    var header = TablePortrait.ResolveHeader(columns, name);
+                    var header = TablePortrait.ResolveHeader(columns, name) ?? ResolveLetterHeader(columns, name);
                     if (header is not null)
                     {
                         // 写成表头原样（可能带换行）：渲染端查的就是 col: + 原样表头。
                         sb.Append("{{col:").Append(header).Append("}}");
                         if (!string.Equals(header, name, StringComparison.Ordinal))
-                            notes.Add($"它写的列名「{name}」已按表头原样补全（折平的显示名 ↔ 带换行的真表头）。");
+                            notes.Add($"它写的列「{name}」已按表头原样补全（列号或折平的显示名 ↔ 带换行的真表头）。");
                     }
                     else if (columns is null)
                     {
@@ -228,7 +237,21 @@ public static class RowLayoutJsonParser
                 }
                 if (MarkFieldCatalog.IsKnownKey(token) || TemplateTokenizer.IsBuiltInToken(token))
                 {
-                    sb.Append("{{").Append(token).Append("}}");
+                    if (EngineOwnedTokens.Contains(token) && named.Count == 1)
+                    {
+                        var header = named[0].Header;
+                        sb.Append("{{col:").Append(header).Append("}}");
+                        if (told.Add(token))
+                            notes.Add($"这一行原本写的是「{{{{{token}}}}}」（随张数变的号），已改成取「{ColumnLabel.SingleLine(header)}」这一列的值。");
+                    }
+                    else
+                    {
+                        sb.Append("{{").Append(token).Append("}}");
+                        if (EngineOwnedTokens.Contains(token) && named.Count > 1 && told.Add(token))
+                            notes.Add($"这一行写着「{{{{{token}}}}}」，可它的字面同时点着「"
+                                    + string.Join("、", named.Select(c => ColumnLabel.SingleLine(c.Header)))
+                                    + "」几列，我没替你猜——照原样留着；要印某一列请改成 {{col:列号}}。");
+                    }
                 }
                 else
                 {
@@ -240,6 +263,86 @@ public static class RowLayoutJsonParser
             sb.Append(text[i]);
         }
         return sb.ToString().Trim();
+    }
+
+    /// <summary>
+    /// 由编号引擎说了算的令牌：件号是逐张递增的流水号，展开时总件数会被改写成整批总数。
+    /// <para>它们<strong>本身没有错</strong>（件号那一行就该用它），错的是拿它们去印表里某一列的值——
+    /// 用户 2026-12-14 实测：CTN 那行写成 <c>{{CartonNo}}</c>，印出来第一张 1、第二张 2，而表里都是 1。</para>
+    /// </summary>
+    private static readonly HashSet<string> EngineOwnedTokens = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CartonNo", "CartonTotal", "NoX", "NoXofY", "NoY", "RowIndex", "RecordCount",
+    };
+
+    /// <summary>
+    /// 这一行的字面（去掉占位符）点着表里哪几列。
+    /// <para>两条认法：<strong>①</strong> 字面里出现了某列的表头（"CTN : …" 里有 CTN）；
+    /// <strong>②</strong> 上面一条没认到时，拿冒号前那一截简称去表头里找（字面写 CTN、表头是「件数 CTN」）。</para>
+    /// <para>认不准就宁可少认：单字列名不靠包含匹配乱认；两列以上一起点着时交给上层<strong>不猜</strong>。</para>
+    /// </summary>
+    private static List<ColumnPortrait> FindColumnsNamedInRow(string text, IReadOnlyList<ColumnPortrait>? columns)
+    {
+        var list = new List<ColumnPortrait>();
+        if (columns is null || columns.Count == 0) return list;
+
+        var literal = StripTokens(text);
+        foreach (var column in columns)
+        {
+            var header = ColumnLabel.SingleLine(column.Header ?? string.Empty).Trim();
+            if (header.Length < 2) continue;
+            if (literal.Contains(header, StringComparison.OrdinalIgnoreCase)) list.Add(column);
+        }
+        if (list.Count > 0) return list;
+
+        var label = literal.Split(':', '：')[0].Trim();
+        var hasCjk = label.Any(ch => ch is >= '\u4e00' and <= '\u9fff');
+        if (label.Length < 3 && !(hasCjk && label.Length >= 2)) return list;   // "No" 这种太短的英文标签不许靠包含乱认
+        foreach (var column in columns)
+        {
+            var header = ColumnLabel.SingleLine(column.Header ?? string.Empty).Trim();
+            if (header.Length == 0) continue;
+            if (header.Contains(label, StringComparison.OrdinalIgnoreCase)) list.Add(column);
+        }
+        return list;
+    }
+
+    /// <summary>把占位符整段挖掉，只留这一行的字面文字。</summary>
+    private static string StripTokens(string text)
+    {
+        var sb = new System.Text.StringBuilder(text.Length);
+        var i = 0;
+        while (i < text.Length)
+        {
+            var open = text.IndexOf("{{", i, StringComparison.Ordinal);
+            if (open < 0)
+            {
+                sb.Append(text, i, text.Length - i);
+                break;
+            }
+            sb.Append(text, i, open - i);
+            var close = text.IndexOf("}}", open + 2, StringComparison.Ordinal);
+            if (close < 0)
+            {
+                sb.Append(text, open, text.Length - open);
+                break;
+            }
+            i = close + 2;
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// <c>col:</c> 后面写的是 Excel 列号（A/B/C…，也认 Z/AA）时对回那一列的真表头。
+    /// <para>只在上层按表头没认到时才轮到它——<strong>表头占先</strong>：真有一列表头就叫 "B" 时那个键归它。</para>
+    /// </summary>
+    private static string? ResolveLetterHeader(IReadOnlyList<ColumnPortrait>? columns, string name)
+    {
+        if (columns is null || columns.Count == 0) return null;
+        var text = name.Trim();
+        if (text.Length is < 1 or > 2 || !text.All(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z')) return null;
+        return columns.FirstOrDefault(c =>
+            string.Equals(HeaderRowDetector.ColumnLetter(c.Index), text, StringComparison.OrdinalIgnoreCase))?.Header;
     }
 
     /// <summary>把 JSON 对象按别名表收进一张字典；认不出的键忽略（模型爱加没用的键）。</summary>
@@ -426,9 +529,11 @@ public static class RowLayoutPrompt
         if (hasPortrait)
         {
             sb.Append("\n【整张表原样摊开（含没连上的列）】：\n").Append(tablePortrait!.TrimEnd()).Append('\n');
-            sb.Append("\n没连上的列也能用：写 {{col:列名}} 就能直取那一列（列名照上面那一行里的字原样抄，")
-              .Append("包括大小写与冒号，不要自己翻译或改字）。能绑字段清单里的先绑字段，这条只留给清单里没有的那几列；")
-              .Append("{{col:…}} 里写表头原样，不要写 A/B/C 这种列号（列号是老板手动改版时的写法）。\n");
+            sb.Append("\n表里每一列都能直取：写 {{col:列号}}（A/B/C…，按上面摊开的那一行的列号写）最不会认错，")
+              .Append("写 {{col:列名}} 也行（列名照那一行里的字原样抄，包括大小写与冒号，不要自己翻译或改字）。")
+              .Append("**不许**拿 {{CartonNo}}、{{CartonTotal}}、{{NoX}}、{{NoXofY}}、{{RowIndex}} 这些会随张数变的号去印某一列的值——")
+              .Append("它们是软件按张数编的流水号/整批总数，印出来的就不是表里的数（第一张 1、第二张 2）；")
+              .Append("只有「件号 / No.x of y」那一行才用它们。\n");
             sb.Append("【取舍】样张（图）里有的行就要排；表里那些不像唛头内容的列（整列只填了一两行、")
               .Append("看着像厂商批注或纸规备注的）不要拿来印；上面没列出的列也一律不许凭空造。\n");
         }
@@ -452,7 +557,7 @@ public static class RowLayoutPrompt
           .Append("\"rows\":[{\"content\":\"BOLAROM\",\"weight\":1.6,\"align\":\"center\",\"stretch\":true,\"bold\":true},")
           .Append("{\"content\":\"Item no：{{ItemNo}}\",\"weight\":1,\"align\":\"left\",\"sizePt\":14,\"stretch\":false}]}\n")
           .Append(hasPortrait
-              ? "硬要求：rows 最多 6 行；content 里只能用上面列出的字段键，或 {{col:列名}}，别的字段一律不要写；"
+              ? "硬要求：rows 最多 6 行；content 里只能用上面列出的字段键，或 {{col:列号}}（A/B/C…）/ {{col:列名}}，别的字段一律不要写；"
               : "硬要求：rows 最多 6 行；content 里只能用上面列出的字段键，别的字段一律不要写；")
           .Append("大字行用 stretch:true（字号由行高反算，别自己填字号）；明细行 stretch:false 并给 sizePt（3~130）；")
           .Append("不要输出任何毫米坐标、元素位置、字体名——那些由软件算，不由你算。\n");

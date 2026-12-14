@@ -475,6 +475,8 @@ public partial class MainWindow : Window
             // 画布照"会印出来的那条标签"画（含本行箱数这类推算量）——递表里第一行会让 Ctns 那行整条不显示（第 65 棒③）。
             PreviewRecord = _viewModel.EditorPreviewRecord,
         };
+        // 「插入字段」下拉里接上当前表的列（表格 A列 · 表头）：不用再记 {{col:B}} 那个写法（2026-12-14）。
+        vm.SetColumnHeaders(((ILabelSource)_viewModel).ColumnHeaders);
         var window = new TemplateEditorWindow(vm) { Owner = owner ?? this };
         Services.SimpleTheme.ApplyInto(window, owner is not null && Services.SimpleTheme.IsDarkApplied(owner));
         window.Saved += saved => _viewModel.ReloadTemplates(saved.Id);
@@ -563,6 +565,7 @@ public partial class MainWindow : Window
             // 画布照这一行的真值画（第 65/66 棒那条口径：拿没编号的第一行会让「Ctns：…件」那行无声消失）
             PreviewRecord = target.Record,
         };
+        vm.SetColumnHeaders(((ILabelSource)_viewModel).ColumnHeaders);
         var window = new TemplateEditorWindow(vm) { Owner = this };
         // 定稿不刷新 ③ 步列表：库里什么都没多，去 ReloadTemplates 会把下拉的选中项重排一遍（第 55 棒那类）。
         window.SnapshotSaved += saved => _viewModel.CommitRowSnapshot(target, saved);
@@ -766,6 +769,8 @@ public partial class MainWindow : Window
         };
         panel.ApplyLayout = ApplyAiLayout;
         panel.ApplyProposal = ApplyAiProposal;
+        // 2026-12-14：张数列答「是」当下就接到 ④ 步，不等第二步排版（他要的是图 2 那个下拉立刻变）。
+        panel.ApplyQtyColumn = header => _viewModel.Sheet.ApplyQtyColumn(header);
         // 第 23 棒：AI 请求在飞期间换文件/表/模板，旧结果落地前按代数对一遍，不等就作废。
         panel.GetDataGeneration = () => _viewModel.DataGeneration;
         // 第 40 棒：这里原来还接了一条 panel.ApplyQuestion = ApplyAiQuestion（点一条问题就改一处活表），

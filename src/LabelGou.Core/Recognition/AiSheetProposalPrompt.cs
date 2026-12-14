@@ -59,9 +59,12 @@ public static class AiSheetProposalPrompt
         "\n**只许问下面这几类**（action 照抄，写别的软件接不住，那条问题会被丢掉）：\n" +
         "  1. `itemno-tail`——货号里有 `*` 或别的怪尾巴：后面那截要不要印上纸？\n" +
         "     { \"text\": \"货号里 * 号及后面那一截要不要印\", \"no\": \"不印\", \"yes\": \"原样印\", \"action\": \"itemno-tail\" }\n" +
-        "  2. `qty-column`——出几张纸按哪一列数。表里常常同时有「每箱装几个」与「这票共几箱」两列，\n" +
+        "  2. `qty-column`——出几张纸按哪一列数。这一列有两种长相，别认错：\n" +
+        "     ① 列头写着「张数」「一开四」「一开八」「40*30」这类怎么开纸的话，整列是 1、2、5 这种正整数——**它才是张数列**；\n" +
+        "     ② 列头写着「件数」「箱数」「CTN」「这票共几箱」，那是箱数，不能拿来当张数。\n" +
         "     数错就是纸张数错。**认准了就不必问**；两列都像、或一列里混了两种数，才问。\n" +
-        "     { \"text\": \"出几张纸是按 B 列（这票共几箱）数吗\", \"no\": \"不是这列\", \"yes\": \"是\", \"action\": \"qty-column\", \"value\": \"B\" }\n" +
+        "     问的时候要指着那一列的名字问（\"I 列（一开四）是这一行打几张纸吗\"），不要笼统问「CTN 是件数吗」。\n" +
+        "     { \"text\": \"I 列（一开四）是这一行打几张纸吗\", \"no\": \"不是这列\", \"yes\": \"是\", \"action\": \"qty-column\", \"value\": \"一开四\" }\n" +
         "  3. `row-keep`——表尾像「合计/TOTAL/小计」的行，或夹在货中间的批注行：要不要当货印？必须带 row。\n" +
         "     { \"text\": \"最后一行是合计 155，要不要印\", \"no\": \"不印\", \"yes\": \"要印\", \"action\": \"row-keep\", \"row\": 34 }\n" +
         "  4. `template-source`——标签上的字抄在表里哪一块。找到了一块就不用问；\n" +
@@ -241,11 +244,14 @@ public static class AiSheetProposalPrompt
           .Append("mappings / qtyColumn / templateSource——那些上一步定了，报了软件也按上一步的算）：\n");
         sb.Append("{\n");
         sb.Append("  \"rows\": [ { \"content\": \"BOLAROM\" },\n");
-        sb.Append("             { \"content\": \"Item no：{{col:货号ITEM NO:}}\" },\n");
-        sb.Append("             { \"content\": \"QTY：{{col:每箱数量}} pcs\" } ],\n");
+        sb.Append("             { \"content\": \"Item no：{{col:B}}\" },\n");
+        sb.Append("             { \"content\": \"QTY：{{col:C}} pcs\" } ],\n");
         sb.Append("              // 模板逐行：只写**印什么字**，顺序照标签上从上到下。\n");
-        sb.Append("              // {{字段}} 用下面清单里的键：能绑上清单的一律用 {{字段}}，清单里真没有那一列才写 {{col:表头原样}}\n");
-        sb.Append("              // {{col:…}} 里只准抄表头原样，不要写 A/B/C 这种列号（列号是老板手动改版时的写法，你这条路不认）\n");
+        sb.Append("              // 哪一行是表里某一列的值，就写 {{col:列号}}（A/B/C…，按这张表真有的列写）——直接指列最不会认错；\n");
+        sb.Append("              // 写 {{col:表头原样}} 也行（表头带换行就照原样抄）。\n");
+        sb.Append("              // **不许**拿 {{CartonNo}}、{{CartonTotal}}、{{NoX}}、{{NoXofY}}、{{RowIndex}} 这些会随张数变的号去印某一列的值：\n");
+        sb.Append("              // 它们是软件按张数编的流水号/整批总数，写上去印出来的就不是表里的数（第一张 1、第二张 2）。\n");
+        sb.Append("              // 只有「件号 / No.x of y」那一行才用它们。\n");
         sb.Append("  \"sheetSpec\": \"一页一枚（纸面跟标签走）\", // 只能从下面纸规清单里原样选一个名字\n");
         sb.Append("  \"columns\": 2,                        // 每行几枚（0 或省略 = 由纸宽自动算）\n");
         sb.Append("  \"paperRows\": 2,                      // 每页几行（0 或省略 = 由纸高自动算）\n");

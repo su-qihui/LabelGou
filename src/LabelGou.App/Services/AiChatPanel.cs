@@ -275,6 +275,14 @@ public sealed partial class AiChatPanel : UserControl
     public Func<AiSheetProposal, (bool Ok, string Message)>? ApplyProposal { get; set; }
 
     /// <summary>
+    /// 把「按哪一列数张数」接到 ④ 步（2026-12-14，用户：「它应该问的是一开四是张数列吗？
+    /// 然后选择是再→图2调整为正确的」）。
+    /// <para>为什么单独一条而不是等第二步：以前答完「是」只改提案里的理解，要等第二步排版跑完、
+    /// 整份落地时才接到拼版上——第二步失败或被他拒了，④ 步就一直停在旧的那一列。</para>
+    /// </summary>
+    public Func<string?, string>? ApplyQtyColumn { get; set; }
+
+    /// <summary>
     /// 软件**此刻**的状态快照（阶段 29 第 1 棒）：画「原值 → 新值」必须先知道"原来是什么"。
     /// <para>没挂上时改动卡不出现，退回第 21~28 棒那种"只说会改成什么"的文字清单（不静默丢信息）。</para>
     /// </summary>
@@ -1598,6 +1606,16 @@ public sealed partial class AiChatPanel : UserControl
         _readProposal = read.WithAnswer(q, yes, _lastColumns);
         // 第 93 棒②：答题这几行只记账不抢滚动——人正盯着下面的问题区，视图不许被拽回对话区底
         foreach (var note in _readProposal.Notes.Skip(notesBefore)) AppendQuiet("　· " + note);
+
+        // 张数列答「是」当下就接到 ④ 步（2026-12-14）：他要看的是那个「按哪一列数张数」下拉立刻变成这一列，
+        // 而不是等第二步排版跑完才变。接不上（表里没这一列）也照实说一句，不假装接上了。
+        if (yes && q.Action == AiSheetQuestion.ActionQtyColumn
+            && _readProposal.Readout.QtyColumn is { Length: > 0 } qtyHeader
+            && ApplyQtyColumn is { } applyQty)
+        {
+            var qtyMessage = applyQty(qtyHeader);
+            if (!string.IsNullOrEmpty(qtyMessage)) AppendQuiet("　· " + qtyMessage);
+        }
 
         // 第 35 棒：他的决定要**真的回到模型手里**。第 40 棒起有两条路都带着它：
         // ① 提案自己身上的 Answers（第二步提示词里那节「老板已经拍过板了」，也是 MergeLayout 补落货号那条的依据）；

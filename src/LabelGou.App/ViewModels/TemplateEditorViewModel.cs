@@ -10,6 +10,7 @@ using LabelGou.App.Rendering;
 using LabelGou.App.Services;
 using LabelGou.Core.Barcodes;
 using LabelGou.Core.Colors;
+using LabelGou.Core.Data;
 using LabelGou.Core.Editing;
 using LabelGou.Core.Layout;
 using LabelGou.Core.Marks;
@@ -181,7 +182,39 @@ public sealed class TemplateEditorViewModel : ObservableObject
     /// </summary>
     public IReadOnlyList<ElementRow> LayerRows { get; private set; } = Array.Empty<ElementRow>();
 
-    public IReadOnlyList<FieldOption> FieldOptions { get; } = BuildFieldOptions();
+    /// <summary>
+    /// 「插入字段」下拉的候选：标准字段 + 内置计算量；接上当前表之后（<see cref="SetColumnHeaders"/>）
+    /// 再加一组「表格 A列 · 表头」。
+    /// </summary>
+    public ObservableCollection<FieldOption> FieldOptions { get; } = new(BuildFieldOptions());
+
+    /// <summary>
+    /// 把当前表的列接进「插入字段」下拉（2026-12-14，用户：「模板编辑里添加自动映射A列B列C列等，
+    /// 这样人跟直观的能映射对应列」）。没导表就什么都不加。
+    /// <para>令牌写 <c>col:列号</c>——映射层给每一列都留了这份别名键，手输 <c>{{col:B}}</c> 早就能用，
+    /// 只是下拉里没有，得人去记那个写法。<strong>表头占先</strong>：真有一列表头就叫 "B" 时那个键归它，
+    /// 这一列改用表头原样，别的列才用列号。</para>
+    /// </summary>
+    public void SetColumnHeaders(IReadOnlyList<string>? headers)
+    {
+        foreach (var option in FieldOptions.Where(o => o.IsColumn).ToList()) FieldOptions.Remove(option);
+        if (headers is null || headers.Count == 0) return;
+
+        var namedByHeader = new HashSet<string>(
+            headers.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        for (var c = 0; c < headers.Count; c++)
+        {
+            var header = headers[c] ?? string.Empty;
+            var letter = HeaderRowDetector.ColumnLetter(c);
+            var token = namedByHeader.Contains(letter) && !string.IsNullOrWhiteSpace(header)
+                ? "col:" + header
+                : "col:" + letter;
+            var shown = string.IsNullOrWhiteSpace(header) ? "（这一列没有表头）" : ColumnLabel.SingleLine(header);
+            FieldOptions.Add(new FieldOption(token, $"表格 {letter} 列 · {shown}", IsColumn: true));
+        }
+    }
 
     /// <summary>本机已安装的系统字体名，属性面板「字体」下拉用。枚举一次即可（字体不会中途变）。</summary>
     public IReadOnlyList<string> SystemFonts { get; } = BuildSystemFonts();
@@ -2414,8 +2447,8 @@ public sealed class TemplateEditorViewModel : ObservableObject
     }
 }
 
-/// <summary>「插入字段」下拉的一项。</summary>
-public sealed record FieldOption(string Token, string Display)
+/// <summary>「插入字段」下拉的一项。<paramref name="IsColumn"/> = 这一项是当前表里的某一列（按 Excel 列号）。</summary>
+public sealed record FieldOption(string Token, string Display, bool IsColumn = false)
 {
     public override string ToString() => Display;
 }

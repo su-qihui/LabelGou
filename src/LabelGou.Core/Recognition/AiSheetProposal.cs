@@ -131,29 +131,40 @@ public sealed record AiSheetProposal(
             case AiSheetQuestion.ActionQtyColumn:
                 if (yes)
                 {
-                    // 它认的那一列若在读表时已经落进 Readout，就直接用；没落（只在问题里提了一嘴、
-                    // 或那一列当时没对回表里）就照问题里带的列（q.Value）补认一次。补认也要真对回表里的列——
-                    // 对不上就如实说设不了，绝不猜一列（猜错 = 数错张数 = 印错货）。
-                    // 用户实测的「AI 问了是否将 x 列设为张数、结果仍是模版那一张」就卡在这：以前答「是」只记一句话，
-                    // 没把那一列设上去，OutputCounter 拿到空的张数列就只能出一张。
-                    if (Readout.QtyColumn is not { Length: > 0 })
+                    // 答「是」就照**这一条问的列**来，哪怕模型读表时先报了另一列。
+                    // 用户 2026-12-14 实测：AI 问了「一开四 是不是张数列」，他点了是，张数列却还是模型先前报的 CTN——
+                    // 根因就是老代码只在 Readout 还空着时才补认。先报的那一列他没拍过板，不该压过他这一答。
+                    // 补认同样要真对回表里的列：对不上就如实说设不了，绝不猜一列（猜错 = 数错张数 = 印错货）。
+                    var (askedHeader, askedIndex) = ResolveColumn(q.Value, columns);
+                    if (askedHeader is not null)
                     {
-                        var (qtyHeader, qtyIndex) = ResolveColumn(q.Value, columns);
-                        if (qtyHeader is null)
-                        {
-                            extra.Add("你说按它认的那一列数张数，可它没报出是哪一列、表里也没对上 —— 这一列我设不了，"
-                                    + "排版落地后你在「② 连接字段」里自己点一列当张数");
-                            break;
-                        }
-                        readout = Readout with { QtyColumn = qtyHeader, QtyColumnIndex = qtyIndex };
+                        readout = Readout with { QtyColumn = askedHeader, QtyColumnIndex = askedIndex };
+                    }
+                    else if (Readout.QtyColumn is not { Length: > 0 })
+                    {
+                        extra.Add("你说按它认的那一列数张数，可它没报出是哪一列、表里也没对上 —— 这一列我设不了，"
+                                + "排版落地后你在「② 连接字段」里自己点一列当张数");
+                        break;
                     }
                     extra.Add($"照你说的，出几张纸就按「{readout.QtyColumn}」这一列数");
                 }
                 else
                 {
-                    readout = Readout with { QtyColumn = null, QtyColumnIndex = null };
-                    extra.Add("照你说的，不按它认的那一列数张数——那一步先不算张数，"
-                            + "等排版落地后你在「② 连接字段」里自己点一列");
+                    // ❌ 只否掉**这一条问的那一列**：表里可能同时有两三条张数问题（模型问了一列、软件补问了一列），
+                    // 答「不是」说的是"这一列不是"，不该把另一条已经认下的那一列也清掉。
+                    // 拿不到列画像（对不回表里的列）时退回老口径：照旧撤掉，不硬按错的列数纸。
+                    var (askedHeader, _) = ResolveColumn(q.Value, columns);
+                    if (askedHeader is null || string.Equals(askedHeader, Readout.QtyColumn, StringComparison.Ordinal))
+                    {
+                        readout = Readout with { QtyColumn = null, QtyColumnIndex = null };
+                        extra.Add("照你说的，不按它认的那一列数张数——那一步先不算张数，"
+                                + "等排版落地后你在「② 连接字段」里自己点一列");
+                    }
+                    else
+                    {
+                        extra.Add($"照你说的，「{askedHeader}」这一列不是张数列"
+                                + (Readout.QtyColumn is { Length: > 0 } ? $"，张数仍按「{Readout.QtyColumn}」这一列数" : string.Empty));
+                    }
                 }
                 break;
 
@@ -920,6 +931,8 @@ public sealed record AiSheetProposal(
                 // 第 34 棒：软件兜底问那条该问的（货号列里带 * 就问"* 后那截留不留"）。
                 // 第 40 棒：读表阶段就要问出来（那时候还没有版式），答复记在提案上，排版时由 MergeLayout 落。
                 AddMissingTailQuestion(questions, columns, mappings, notes);
+                // 2026-12-14：张数列也由软件兜底问（列头写着怎么开纸 + 整列正整数），模型问错列时这一条才是对的。
+                AddMissingQtyColumnQuestion(questions, columns, notes);
             }
             else
             {
@@ -999,9 +1012,34 @@ public sealed record AiSheetProposal(
                 taken.Remove(field.Value);      // 没采纳就把名额放回去，后面那条还有机会
                 continue;
             }
+            // 件号是软件按张数编的流水号：把一列绑成件号，印出来的就不是表里的数了
+            // （用户 2026-12-14 实测：第一张 1、第二张 2）。列名真写着件号/箱号才放行。
+            if (field.Value == MarkFieldKey.CartonNo && !LooksLikeCartonNoColumn(header))
+            {
+                notes.Add($"它说「{header}」这一列是件号，可列名看着不是件号 —— 件号是软件按张数编的流水号，"
+                        + "绑上去印出来的就不是表里的数了（第一张 1、第二张 2）。这条没采纳");
+                taken.Remove(field.Value);
+                continue;
+            }
             list.Add(new AiFieldBinding(field.Value, index.Value, header, Get("reason", "理由", "why")));
         }
         return list;
+    }
+
+    /// <summary>列名里出现这些词，这一列才真的是「件号」（本箱第几件）。</summary>
+    private static readonly string[] CartonNoWords =
+        { "件号", "箱号", "序号", "cartonno", "ctnno", "boxno", "no." };
+
+    /// <summary>
+    /// 这一列的列名是不是真在写「件号」。<strong>只用来拦 AI 的绑定</strong>：
+    /// 件号是软件按张数编的流水号，把 CTN 这种箱数列绑成件号，印出来的就不是表里的数了。
+    /// <para>刻意不收裸 <c>NO</c> 的包含匹配（「ITEM NO」也含它），只认整列名就叫 NO 的那一档。</para>
+    /// </summary>
+    private static bool LooksLikeCartonNoColumn(string header)
+    {
+        var normalized = header.Replace(" ", string.Empty).ToLowerInvariant();
+        if (string.Equals(normalized, "no", StringComparison.Ordinal)) return true;
+        return CartonNoWords.Any(w => normalized.Contains(w, StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -1093,6 +1131,41 @@ public sealed record AiSheetProposal(
             $"{HeaderRowDetector.ColumnLetter(column.Index)} 列的货号里带 * 号，* 号和后面那一截要不要印？",
             "不用", "要", AiSheetQuestion.ActionItemNoTail, 0, null));
         notes.Add($"{HeaderRowDetector.ColumnLetter(column.Index)} 列的货号里带 * 号，软件替你补问了一条（模型这次没问）");
+    }
+
+    /// <summary>
+    /// **软件兜底问「这一列是不是张数列」**（2026-12-14，用户实测索冉那张表）。
+    /// <para>他表里最后一列的列头写着「一开四」、整列都是 1，那才是「这一行打几张纸」；
+    /// 可给模型的规则写的是「每箱装几个 vs 这票共几箱」，所以它只会去问「CTN 是件数吗」——
+    /// 问错了列，他答「是」之后张数列还是错的。</para>
+    /// <para>认法是确定性的（<see cref="QtyColumnHints"/>）：列头写着怎么开纸、整列又都是正整数。
+    /// <strong>认到了也只补一条问题</strong>，不替他改张数——数错张数就是印错货，得他点头。</para>
+    /// <para>模型已经问过那一列就不重复问；问的是别的列照样补（他要的就是「问对是哪一列」）。</para>
+    /// </summary>
+    private static void AddMissingQtyColumnQuestion(
+        List<AiSheetQuestion> questions,
+        IReadOnlyList<ColumnPortrait>? columns,
+        List<string> notes)
+    {
+        if (columns is null || columns.Count == 0) return;
+        if (questions.Count >= MaxExplainLines) return;      // 满了就别把模型问的挤掉
+
+        var candidate = QtyColumnHints.FindCandidate(columns);
+        if (candidate is not int index) return;
+
+        // 模型问的那几条里已经有一条指着这一列（字母/序号/表头都认），就不重复问。
+        var alreadyAsked = questions.Any(q =>
+            q.Action == AiSheetQuestion.ActionQtyColumn && ResolveColumn(q.Value, columns).Index == index);
+        if (alreadyAsked) return;
+
+        var column = columns.First(c => c.Index == index);
+        var letter = HeaderRowDetector.ColumnLetter(index);
+        var name = ColumnLabel.SingleLine(column.Header);
+        questions.Add(new AiSheetQuestion(
+            $"{letter} 列（{name}）是不是这一行要打几张纸的那一列？",
+            "不是", "是", AiSheetQuestion.ActionQtyColumn, 0, column.Header));
+        notes.Add($"{letter} 列（{name}）的列头写着怎么开纸、整列又都是正整数，"
+                + "软件替你补问了一条它是不是张数列（模型这次没问，或问的是别的列）");
     }
 
     /// <summary>

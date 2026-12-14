@@ -15,17 +15,19 @@ public static class TemplateTokenizer
     /// 内置计算量清单（占位符名 + 中文说明）。
     /// <para>界面上「插入字段」那一项由它生成：上一版编辑器自己列了一份名单，里面写着
     /// <c>TotalCarton</c> / <c>TotalQty</c> 这两个本引擎根本不认的名字，插进去就是校验 Error。</para>
+    /// <para>说明里写清<strong>哪些会随张数变</strong>（2026-12-14 用户：「写明了这些字符串的应用场景」）：
+    /// 件号那一行就该用它们，拿去印表里某一列的值就会印错——他那份模板的 CTN 就是这么变成 1、2、3 的。</para>
     /// </summary>
     public static readonly IReadOnlyList<(string Token, string Description)> BuiltInTokens = new[]
     {
         /// No. x / y 形式的件号
-        ("NoXofY", "件号 No. x / y"),
+        ("NoXofY", "件号 No. x / y（x 随张数递增，只用于件号行）"),
         /// 只有 x
-        ("NoX", "件号（只有 x）"),
+        ("NoX", "件号（只有 x，随张数递增，只用于件号行）"),
         /// 只有 y（总件数，无数据时用记录总数）
-        ("NoY", "总件数（只有 y）"),
+        ("NoY", "总件数（只有 y；按张数展开时是整批总数，不是这一行的）"),
         /// 当前记录序号（1 起）
-        ("RowIndex", "当前记录序号"),
+        ("RowIndex", "当前记录序号（每张 +1，不是表里的数）"),
         /// 本次任务的记录总数
         ("RecordCount", "本次任务的记录总数"),
         /// 模板名
