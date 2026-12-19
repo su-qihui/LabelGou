@@ -54,7 +54,7 @@ public sealed class ExportViewModel : ObservableObject
         ExportTiffCommand = new RelayCommand(RunExportTiff, () => CanStartJob);
         ExportSvgCommand = new RelayCommand(RunExportSvg, () => CanStartJob);
         ChooseFolderCommand = new RelayCommand(ChooseFolder);
-        CancelCommand = new RelayCommand(Cancel, () => IsBusy);
+        CancelCommand = new RelayCommand(RequestStop, () => IsBusy);
         OpenPreferencesCommand = new RelayCommand(OpenPreferences, () => SelectedPrinter is not null);
         SavePresetCommand = new RelayCommand(SavePreset, () => SelectedPrinter is not null);
         ApplyPresetCommand = new RelayCommand(ApplyPreset, () => SelectedPrinter is not null);
@@ -296,8 +296,20 @@ public sealed class ExportViewModel : ObservableObject
     /// </summary>
     public string? RunningJob { get; private set; }
 
+    /// <summary>打印任务在 <see cref="RunningJob"/> 里的名字（判"这一趟是不是送纸"只认这一处）。</summary>
+    public const string PrintJobName = "打印";
+
+    /// <summary>打印输送中那颗按钮的字；不在打印时是原来的「取消当前任务」。</summary>
+    public const string HoldStopButtonText = "长按停止输送（2 秒）";
+
+    /// <summary>正在往打印机送页（不是导出）。关窗拦截、按钮长按、跨窗口互斥都以它为准。</summary>
+    public bool IsPrinting => IsBusy && string.Equals(RunningJob, PrintJobName, StringComparison.Ordinal);
+
+    /// <summary>取消按钮此刻该写什么（打印中=长按提示，导出中=普通取消）。</summary>
+    public string StopButtonText => IsPrinting ? HoldStopButtonText : "取消当前任务";
+
     /// <summary>
-    /// 打印／导出还在跑时要退出软件，问的那一句（第 90 棒③，用户：「确认（确认退出软件）／取消」）。
+    /// 第 90 棒③：打印／导出还在跑时要退出软件，问的那一句（导出仍在用；打印那一头第 110 棒改成直接拦下）。
     /// <para>单独放在这儿是为了让判据能直接读它——主窗口在测试进程里造不出来。</para>
     /// <para>口径写明白两件他容易误会的事：已经交给打印机的纸收不回来；这一停是"后面不打了"，
     /// 不是"这一单作废了重来"。</para>
@@ -310,6 +322,25 @@ public sealed class ExportViewModel : ObservableObject
                "想接着打完就先别退，等状态栏那句跑完再说。\n\n" +
                "「确定」= 停下这个任务并退出软件；「取消」= 留下，什么都不动。";
     }
+
+    /// <summary>
+    /// 打印输送中点关闭时要说的那一句（第 110 棒，用户：「输送打印的时候不能退出软件」）。
+    /// <para>这一态下<strong>没有"确定退出"这一颗</strong>：唯一出口是回窗口里长按停止按钮满 2 秒，
+    /// 先停下送纸、确认后再关。已经交给打印机的页还会继续出，所以半路退出等于让他不知道打到哪一张。</para>
+    /// </summary>
+    public static string ComposeExitBlockedDuringPrintText() =>
+        "打印正在输送，不能退出软件。\n\n" +
+        "已经交给打印机的页还会继续出纸，这时关掉会让你不知道剩下哪些没打。\n" +
+        $"要停下就回到窗口里，按住「{HoldStopButtonText}」按钮不放，确认后才会停。\n" +
+        "等状态栏那句跑完（或按上面说的停掉）之后，再关就不会拦你了。";
+
+    /// <summary>
+    /// 长按满 2 秒后弹出的确认问句（第 110 棒）。用户点「确定」才真正停止送纸。
+    /// </summary>
+    public static string ComposeStopPrintText() =>
+        "要停止输送打印吗？\n\n" +
+        "已经送进打印机的页还会继续打完，后面还没送出去的就不打了——软件收不回已经交出去的纸。\n\n" +
+        "「确定」= 现在就停；「取消」= 接着打。";
 
     public bool CanStartJob => !IsBusy && _owner.Sheet.HasPlan;
 
@@ -621,6 +652,25 @@ public sealed class ExportViewModel : ObservableObject
 
     private void RunPrint()
     {
+        if (IsBusy)
+        {
+            // 正常路径由 PrintCommand 的 CanExecute 挡住；程序化调用（AI 面板等）漏进来时要说对：
+            // 这时候占着送打闸的可能是本窗口自己，别让人照着"另一个窗口正在打印"去找第二扇窗。
+            StatusText = "已有一个输出任务在跑（看状态栏进度）；等它结束或取消，再发下一个。";
+            return;
+        }
+
+        // 第 110 棒：多开之后同一时间只许一个窗口送纸（用户：「程序 1 已经在打印了，程序 2 不能同时打印，
+        // 会弹出提示」）。这里先问一句，能在拼版/复核这些框弹出来之前就把话说清楚；
+        // 真正的闸在 PrintService.Print 里（预检与真正开打之间还有几毫秒，那一段由它兜底）。
+        if (PrintBusyLock.IsBusyElsewhere())
+        {
+            StatusText = PrintBusyLock.BlockedMessage;
+            _owner.NoticeGate?.Invoke(PrintBusyLock.BlockedMessage);
+            AppLog.Info("打印被拦下：另一个 LabelGou 实例正在输送打印");
+            return;
+        }
+
         if (!TryResolveRange(out var range, out var error)) { StatusText = error!; return; }
         var plan = _owner.Sheet.Plan;
         var source = _owner.CreatePageSource();
@@ -684,7 +734,7 @@ public sealed class ExportViewModel : ObservableObject
             return;
         }
 
-        RunJob("打印", (progress, token) => PrintService.Print(request, progress, token));
+        RunJob(PrintJobName, (progress, token) => PrintService.Print(request, progress, token));
     }
 
     /// <summary>
@@ -772,6 +822,8 @@ public sealed class ExportViewModel : ObservableObject
         _cts = new CancellationTokenSource();
         IsBusy = true;
         RunningJob = jobName;
+        Raise(nameof(IsPrinting));
+        Raise(nameof(StopButtonText));
         StatusText = jobName + " 开始…";
         var started = Stopwatch.StartNew();
         var task = StaWorker.RunAsync(job, text => StatusText = $"{jobName}：{text}", _cts.Token);
@@ -779,6 +831,8 @@ public sealed class ExportViewModel : ObservableObject
         {
             IsBusy = false;
             RunningJob = null;
+            Raise(nameof(IsPrinting));
+            Raise(nameof(StopButtonText));
             _cts?.Dispose();
             _cts = null;
             if (t.IsCanceled)
@@ -801,6 +855,16 @@ public sealed class ExportViewModel : ObservableObject
 
     private void Report(object outcome, TimeSpan elapsed)
     {
+        // 另一个窗口正在送纸：PrintService 的闸把它退回成"没打成"，这里要弹一次提示（状态栏一句话容易错过）
+        if (outcome is PrintOutcome { BlockedByOtherInstance: true } blocked)
+        {
+            var blockedText = blocked.Error ?? PrintBusyLock.BlockedMessage;
+            StatusText = blockedText;
+            _owner.NoticeGate?.Invoke(blockedText);
+            AppLog.Info("打印在送打闸前被拦下：另一个 LabelGou 实例正在输送打印");
+            return;
+        }
+
         var text = outcome switch
         {
             ExportOutcome export => export.Success
@@ -833,9 +897,34 @@ public sealed class ExportViewModel : ObservableObject
     }
 
     /// <summary>
+    /// 取消入口（按钮绑这条命令）。<strong>打印输送中</strong>要过"长按满 2 秒（按钮那一层把关）+
+    /// 这里再问一次「确定要停吗」"两道；导出仍然单击即停——纸已经交出去的是打印那一头，导出没有这个代价。
+    /// </summary>
+    public void RequestStop()
+    {
+        if (!IsBusy) return;
+        if (!IsPrinting)
+        {
+            Cancel();
+            return;
+        }
+
+        var accepted = _owner.StopConfirmGate?.Invoke(ComposeStopPrintText()) ?? true;
+        if (!accepted)
+        {
+            AppLog.Info("停止输送的确认框里点了「取消」：打印继续");
+            StatusText = "打印继续输送（刚才没有确认停止）。";
+            return;
+        }
+
+        AppLog.Info("用户在停止输送的确认框里点了「确定」：停止当前打印");
+        Cancel();
+    }
+
+    /// <summary>
     /// 停下当前这一件（打印与导出共用这一个取消源）。
-    /// <para>公开是为了第 90 棒③：他在退出确认里点了「确定」，主窗口要先叫这一句再走，
-    /// 不能一边退出还一边往打印机里送页。</para>
+    /// <para>公开是为了第 90 棒③：他在导出确认里点了「确定」，主窗口要先叫这一句再走，
+    /// 不能一边退出还一边往打印机里送页。打印那一头第 110 棒改成关窗先拦下，这条仍是唯一的真停手。</para>
     /// </summary>
     public void Cancel()
     {

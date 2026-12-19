@@ -37,6 +37,11 @@ public partial class MainWindow : Window
         // M3：打印/导出前的复核闸门（§七-11）——问人的事留给窗口，VM 不直接弹框
         _viewModel.ConfirmGate = text => MessageBox.Show(this, text, "LabelGou 打印前复核",
             MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        // 第 110 棒：停止输送前的确认（长按满 2 秒才走到这里）与只告知的提示（多开打印被拒等）
+        _viewModel.StopConfirmGate = text => MessageBox.Show(this, text, "LabelGou 停止输送",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
+        _viewModel.NoticeGate = text => MessageBox.Show(this, text, "LabelGou",
+            MessageBoxButton.OK, MessageBoxImage.Information);
 
         // 整版控件靠回调取标签版面（Func 没法在 XAML 里绑），按页临时算，不预先展开几百页
         SheetView.LayoutProvider = index => _viewModel.Sheet.LayoutFor(index);
@@ -114,15 +119,23 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
-    /// 打印／导出还在跑就想关窗 → 先问一句（第 90 棒③，用户：「在执行打印过程中退出软件会阻止，
-    /// 出现弹窗提示——确认（确认退出软件）／取消」）。
-    /// <para>用原生 <c>MessageBox</c> 的「确定／取消」这一对，不是自己画框：他要的就是这两颗键和它们的位次，
-    /// 而 Esc 与右上角的叉都天然落在「取消＝留下」这一边，不会误杀一份打到一半的活。</para>
-    /// <para>点「确定」先叫 <c>Export.Cancel()</c> 再放行关闭：一边退出还一边往打印机里送页是最坏的一种收尾
-    /// ——他既看不到进度，也不知道到底送出几页。</para>
+    /// 输出还在跑就想关窗：<strong>打印输送中一律拦下</strong>（第 110 棒，用户：「输送打印的时候不能退出软件」
+    /// ——上一版这里给的是"确定=停下并退出"，正是打印过程容易被半路打断的那条路）；
+    /// 导出仍沿用第 90 棒③的确认框（确定=停下并退出／取消=留下）。
+    /// <para>打印这一态的唯一出口是窗口里那颗「长按停止输送（2 秒）」：先停送纸、确认后再关。
+    /// 这样关窗的手不会再顺带把半批纸停在一个他不知道的位置。</para>
     /// </summary>
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        if (_viewModel.Export.IsPrinting)
+        {
+            MessageBox.Show(this, ExportViewModel.ComposeExitBlockedDuringPrintText(),
+                "LabelGou 正在输送打印", MessageBoxButton.OK, MessageBoxImage.Warning);
+            e.Cancel = true;
+            Services.AppLog.Info("打印输送中点了关闭：拦下不退出（要停必须长按「停止输送」满 2 秒并确认）");
+            return;
+        }
+
         if (_viewModel.Export.IsBusy)
         {
             var answer = MessageBox.Show(this,
@@ -206,13 +219,22 @@ public partial class MainWindow : Window
             AiPanel.ShowDragGrip = false;      // 右栏里没有拖拽控制器，握把收起来
         }
         var gateWas = _viewModel.ConfirmGate;
+        var stopWas = _viewModel.StopConfirmGate;
+        var noticeWas = _viewModel.NoticeGate;
         _viewModel.ConfirmGate = text => MessageBox.Show(_simpleShell, text, "LabelGou 打印前复核",
             MessageBoxButton.YesNo, MessageBoxImage.Warning) == MessageBoxResult.Yes;
+        // 第 110 棒的三道门在简洁版也要挂到壳窗上（主窗此刻是藏着的）：停止确认、告知提示。
+        _viewModel.StopConfirmGate = text => MessageBox.Show(_simpleShell, text, "LabelGou 停止输送",
+            MessageBoxButton.OKCancel, MessageBoxImage.Warning) == MessageBoxResult.OK;
+        _viewModel.NoticeGate = text => MessageBox.Show(_simpleShell, text, "LabelGou",
+            MessageBoxButton.OK, MessageBoxImage.Information);
         var shell = _simpleShell;   // 回调里先清字段再用它会当场踩空，引用先抄一份
         shell.Closed += (_, _) =>
         {
             _simpleShell = null;
             _viewModel.ConfirmGate = gateWas;
+            _viewModel.StopConfirmGate = stopWas;
+            _viewModel.NoticeGate = noticeWas;
             if (_aiPanel is { } p)
             {
                 Services.SimpleShellFlow.TakeBack(p, shell.IslandHost);

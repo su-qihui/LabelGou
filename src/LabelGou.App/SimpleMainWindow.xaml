@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:render="clr-namespace:LabelGou.App.Rendering"
         xmlns:mvvm="clr-namespace:LabelGou.App.Mvvm"
+        xmlns:controls="clr-namespace:LabelGou.App.Controls"
         Title="LabelGou 简洁版"
         Width="1320" Height="860"
         MinWidth="1080" MinHeight="700"
@@ -327,17 +328,27 @@
                 <TextBlock Text="{Binding Sheet.PlanText}" Foreground="#9AA6B5" FontSize="12" HorizontalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
             </StackPanel>
             <Border Grid.Row="1" Style="{StaticResource FloatCard}" HorizontalAlignment="Center" Margin="0,0,0,26" Padding="16,12">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <StackPanel Margin="0,0,16,0" MinWidth="190">
-                        <TextBlock Text="{Binding Export.SelectionText}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource InkBrush}" TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding Export.FitText}" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <StackPanel Margin="0,0,16,0" MinWidth="190">
+                            <TextBlock Text="{Binding Export.SelectionText}" FontWeight="Bold" FontSize="14" Foreground="{DynamicResource InkBrush}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Export.FitText}" Style="{StaticResource SubText}" TextWrapping="Wrap"/>
+                        </StackPanel>
+                        <ComboBox ItemsSource="{Binding Export.Printers}" SelectedItem="{Binding Export.SelectedPrinter}"
+                                  DisplayMemberPath="DisplayName" MinWidth="200" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                        <TextBox Text="{Binding Export.Copies, UpdateSourceTrigger=PropertyChanged}" Width="52" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                        <Button Content="打印整版" Style="{StaticResource PrimaryButton}" Command="{Binding Export.PrintCommand}" FontSize="15" Padding="22,10"/>
+                        <Button Content="导出 PDF" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Command="{Binding Export.ExportPdfCommand}"/>
+                        <Button x:Name="PrintBackBtn" Content="← 回去改" Style="{StaticResource GhostButton}" Margin="8,0,0,0"/>
                     </StackPanel>
-                    <ComboBox ItemsSource="{Binding Export.Printers}" SelectedItem="{Binding Export.SelectedPrinter}"
-                              DisplayMemberPath="DisplayName" MinWidth="200" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                    <TextBox Text="{Binding Export.Copies, UpdateSourceTrigger=PropertyChanged}" Width="52" VerticalAlignment="Center" Margin="0,0,14,0"/>
-                    <Button Content="打印整版" Style="{StaticResource PrimaryButton}" Command="{Binding Export.PrintCommand}" FontSize="15" Padding="22,10"/>
-                    <Button Content="导出 PDF" Style="{StaticResource GhostButton}" Margin="8,0,0,0" Command="{Binding Export.ExportPdfCommand}"/>
-                    <Button x:Name="PrintBackBtn" Content="← 回去改" Style="{StaticResource GhostButton}" Margin="8,0,0,0"/>
+                    <!-- 第 110 棒：打印输送中不许关窗，停止只走这一条（长按 2 秒 + 确认）。
+                         只在真有任务时露出来，平时不占这一排的地方。 -->
+                    <DockPanel Margin="0,8,0,0" HorizontalAlignment="Right"
+                               Visibility="{Binding Export.IsBusy, Converter={StaticResource BoolVis}}">
+                        <TextBlock Text="{Binding Export.StatusText}" Style="{StaticResource SubText}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" MaxWidth="420" Margin="0,0,10,0"/>
+                        <controls:StopDeliveryButton />
+                    </DockPanel>
                 </StackPanel>
             </Border>
         </Grid>

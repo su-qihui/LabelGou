@@ -65,10 +65,12 @@ public sealed record PrintOutcome(
     string? Error,
     int SheetsSent,
     PrintFitAdvice? Fit,
-    string? Summary)
+    string? Summary,
+    /// <summary>这一趟连送纸都没开始：另一个 LabelGou 窗口正在输送打印（第 110 棒多开互斥）。</summary>
+    bool BlockedByOtherInstance = false)
 {
-    public static PrintOutcome Fail(string error, PrintFitAdvice? fit = null)
-        => new(false, error, 0, fit, null);
+    public static PrintOutcome Fail(string error, PrintFitAdvice? fit = null, bool blocked = false)
+        => new(false, error, 0, fit, null, blocked);
 }
 
 /// <summary>
@@ -178,19 +180,33 @@ public static class PrintService
 
         try
         {
-            using var scope = new PrintSession(request.PrinterName);
-            if (request.ConfirmBeforePrint && !scope.ShowDriverDialog())
+            // 第 110 棒：多开时一次只许一个窗口送纸。这条闸只拦"送纸"，
+            // 拿不到就明说"那边正在打"，不排队、不静默少打。
+            if (!PrintBusyLock.TryEnter(out var printGate))
             {
-                return new PrintOutcome(false, null, 0, null, "打印对话框里按了取消，未送出任何页。");
+                return PrintOutcome.Fail(PrintBusyLock.BlockedMessage, blocked: true);
             }
-            var fit = scope.EvaluateFit(request.Plan);
-            var sheets = scope.PrintSheets(request, fit, progress, token);
-            var summary = string.Format(CultureInfo.InvariantCulture,
-                "已向「{0}」送出 {1} 张（{2} 页 × {3} 份）", scope.PrinterName, sheets, request.PageIndexes.Count, request.Copies);
-            return new PrintOutcome(true, null, sheets, fit,
-                summary + "。" + (request.PrintAnywayAtOneToOne && !fit.IsSafeToPrintAtOneToOne
-                    ? "按你确认照打（未缩放），超出可打印区的一截会被裁掉。" + fit.Describe("整版")
-                    : fit.Describe("整版")));
+
+            try
+            {
+                using var scope = new PrintSession(request.PrinterName);
+                if (request.ConfirmBeforePrint && !scope.ShowDriverDialog())
+                {
+                    return new PrintOutcome(false, null, 0, null, "打印对话框里按了取消，未送出任何页。");
+                }
+                var fit = scope.EvaluateFit(request.Plan);
+                var sheets = scope.PrintSheets(request, fit, progress, token);
+                var summary = string.Format(CultureInfo.InvariantCulture,
+                    "已向「{0}」送出 {1} 张（{2} 页 × {3} 份）", scope.PrinterName, sheets, request.PageIndexes.Count, request.Copies);
+                return new PrintOutcome(true, null, sheets, fit,
+                    summary + "。" + (request.PrintAnywayAtOneToOne && !fit.IsSafeToPrintAtOneToOne
+                        ? "按你确认照打（未缩放），超出可打印区的一截会被裁掉。" + fit.Describe("整版")
+                        : fit.Describe("整版")));
+            }
+            finally
+            {
+                PrintBusyLock.Exit(printGate);
+            }
         }
         catch (OperationCanceledException)
         {

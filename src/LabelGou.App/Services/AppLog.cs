@@ -55,10 +55,14 @@ public static class AppLog
             lock (Gate)
             {
                 Directory.CreateDirectory(Directory_);
-                File.AppendAllText(
-                    Path.Combine(Directory_, DateTime.Now.ToString("yyyyMMdd") + ".log"),
-                    line + Environment.NewLine,
-                    System.Text.Encoding.UTF8);
+                // 第 110 棒多开：同一份日志可能被几个进程同时追加。File.AppendAllText 默认只许别人读，
+                // 撞上就抛 IOException 把这一行吞掉——那正是排障最需要的几行。改成显式共享读写。
+                var path = Path.Combine(Directory_, DateTime.Now.ToString("yyyyMMdd") + ".log");
+                using var stream = new FileStream(path, FileMode.Append, FileAccess.Write,
+                    FileShare.ReadWrite | FileShare.Delete);
+                using var writer = new System.IO.StreamWriter(
+                    stream, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                writer.Write(line + Environment.NewLine);
             }
         }
         catch (Exception ex)

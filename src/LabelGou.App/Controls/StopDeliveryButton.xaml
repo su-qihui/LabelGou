@@ -1,0 +1,25 @@
+<UserControl x:Class="LabelGou.App.Controls.StopDeliveryButton"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LabelGou.App.Controls">
+    <!-- 停止输送这条出口两个窗口共用一份（用户 2026-12-19：打印输送中要长按 2 秒才能停）。
+         文案与命令全绑主 VM 的 Export：打印中=长按停止输送（2 秒）+ 进度与倒计时；导出中=普通「取消当前任务」。 -->
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolVis"/>
+    </UserControl.Resources>
+    <StackPanel Orientation="Horizontal">
+        <controls:LongPressButton x:Name="HoldButton"
+                                  Content="{Binding Export.StopButtonText}"
+                                  Command="{Binding Export.CancelCommand}"
+                                  HoldRequired="{Binding Export.IsPrinting}"
+                                  HoldSeconds="2"
+                                  ToolTip="打印输送中：必须按住 2 秒才能停（防误碰）；导出时单击即停。"/>
+        <ProgressBar Width="88" Height="6" Margin="8,0,0,0" VerticalAlignment="Center"
+                     Minimum="0" Maximum="1"
+                     Value="{Binding HoldProgress, ElementName=HoldButton, Mode=OneWay}"
+                     Visibility="{Binding IsHolding, ElementName=HoldButton, Converter={StaticResource BoolVis}}"/>
+        <TextBlock Text="{Binding HoldHint, ElementName=HoldButton}" Margin="6,0,0,0" VerticalAlignment="Center"
+                   FontSize="11" Foreground="#666666"
+                   Visibility="{Binding IsHolding, ElementName=HoldButton, Converter={StaticResource BoolVis}}"/>
+    </StackPanel>
+</UserControl>

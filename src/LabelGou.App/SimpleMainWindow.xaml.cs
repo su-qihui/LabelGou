@@ -381,9 +381,29 @@ public partial class SimpleMainWindow : Window
     private void TableGrid_AutoGeneratingColumn(object? sender, DataGridAutoGeneratingColumnEventArgs e)
         => PreviewGridColumns.AutoGenerating(sender, e);
 
-    /// <summary>打印还在跑就想关壳窗 → 与主窗同一句问话、同一个出口（第 90 棒③，不开第二套文案）。</summary>
+    /// <summary>
+    /// 关壳窗分两种：<strong>「回专业版」是换窗口不是退出</strong>（打印照旧在跑，不许拦）；
+    /// 直接关窗才是整个软件退出——打印输送中一律拦下（第 110 棒），导出仍问一句（第 90 棒③同款文案）。
+    /// </summary>
     protected override void OnClosing(CancelEventArgs e)
     {
+        if (SwitchingToPro)
+        {
+            base.OnClosing(e);      // 换窗口：SaveShellPanes 照旧，不弹任何框
+            return;
+        }
+
+        if (_vm.Export.IsPrinting)
+        {
+            // 停止键在出纸全屏确认那一层：先把那层打开，他照着提示就能按到它
+            PrintOverlay.Visibility = Visibility.Visible;
+            MessageBox.Show(this, ExportViewModel.ComposeExitBlockedDuringPrintText(),
+                "LabelGou 正在输送打印", MessageBoxButton.OK, MessageBoxImage.Warning);
+            e.Cancel = true;
+            AppLog.Info("简洁版：打印输送中点了关闭：拦下不退出（要停必须长按「停止输送」满 2 秒并确认）");
+            return;
+        }
+
         if (_vm.Export.IsBusy)
         {
             var answer = MessageBox.Show(this,

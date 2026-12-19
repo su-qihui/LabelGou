@@ -4,6 +4,7 @@
         xmlns:render="clr-namespace:LabelGou.App.Rendering"
         xmlns:services="clr-namespace:LabelGou.App.Services"
         xmlns:mvvm="clr-namespace:LabelGou.App.Mvvm"
+        xmlns:controls="clr-namespace:LabelGou.App.Controls"
         Title="LabelGou · 唛头标签助手"
         Width="1320" Height="860"
         MinWidth="1080" MinHeight="700"
@@ -953,9 +954,9 @@
                             </GroupBox>
 
                             <WrapPanel Margin="0,8,0,0">
-                                <Button Content="取消当前任务" Command="{Binding Export.CancelCommand}" />
-                                <TextBlock Text="（打印与导出共用：谁在跑都能停）" Style="{StaticResource Hint}"
-                                           VerticalAlignment="Center" Margin="8,0,0,0" />
+                                <controls:StopDeliveryButton />
+                                <TextBlock Text="（打印输送中：按住 2 秒才会停，防误碰；导出：单击即停）"
+                                           Style="{StaticResource Hint}" VerticalAlignment="Center" Margin="8,0,0,0" />
                             </WrapPanel>
 
                             <TextBlock Text="{Binding Export.SelectionText}" Style="{StaticResource Hint}" TextWrapping="Wrap" Margin="0,6,0,0" />

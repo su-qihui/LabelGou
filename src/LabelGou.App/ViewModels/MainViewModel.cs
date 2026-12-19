@@ -389,6 +389,19 @@ public sealed partial class MainViewModel : ObservableObject, ILabelSource
     public Func<string, bool>? ConfirmGate { get; set; }
 
     /// <summary>
+    /// 第 110 棒：停止打印输送前的确认（窗口挂「确定／取消」那一对）。
+    /// 与 <see cref="ConfirmGate"/> 分开是因为标题与按钮位次不一样——那一个是"打印前复核（是/否）"。
+    /// 没挂时视为同意（单测环境就靠这一点）。
+    /// </summary>
+    public Func<string, bool>? StopConfirmGate { get; set; }
+
+    /// <summary>
+    /// 第 110 棒：只需告知、不用回答的提示（多开时另一个窗口正在打印等）。
+    /// 没挂时调用方退回状态栏那一句，不静默吞掉。
+    /// </summary>
+    public Action<string>? NoticeGate { get; set; }
+
+    /// <summary>
     /// M3：给导出/打印用的只读快照。必须在 UI 线程上调用（它读的都是 UI 线程持有的字段），
     /// 拿到之后的后台线程只读这个对象，不再回头碰 VM。
     /// 没数据时用样例记录顶上，让“先打一张看看对齐”这个常见动作能成。
@@ -2161,7 +2174,14 @@ public sealed partial class MainViewModel : ObservableObject, ILabelSource
             _choice = SheetLayoutChoice.Auto;
             // 上一张表的暂存跟着作废（用户：「切换文件或退出软件清掉文件缓存」）。只删它自己那个目录——
             // 清整个缓存会把另一条正在读表的路的副本一起端掉。
-            if (_sourceOriginalPath is not null) ImportCache.Drop(_sourceOriginalPath);
+            // 第 110 棒多开之后还要再让一步：别的 LabelGou 窗口可能正读着同一张表的副本，这边换表不许去删。
+            if (_sourceOriginalPath is not null)
+            {
+                if (InstanceGuard.AnyOtherRunning())
+                    AppLog.Info("别的 LabelGou 实例还开着：这次换表不删上一张的缓存副本（怕那边正在读）");
+                else
+                    ImportCache.Drop(_sourceOriginalPath);
+            }
         }
         _sourceOriginalPath = original;
         try

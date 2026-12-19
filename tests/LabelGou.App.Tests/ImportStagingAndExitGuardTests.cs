@@ -141,38 +141,74 @@ public sealed class ImportStagingAndExitGuardTests : IDisposable
     }
 
     [Fact]
-    public void 输出进行中要退出_那一句问话说清纸收不回来()
+    public void 导出进行中要退出_那一句问话说清纸收不回来()
     {
-        var printing = ExportViewModel.ComposeExitDuringJobText("打印");
-        Assert.Contains("正在打印", printing);
-        Assert.Contains("已经送进打印机的页会继续打完", printing);
-        Assert.Contains("「确定」= 停下这个任务并退出软件", printing);
-        Assert.Contains("「取消」= 留下", printing);
-        Assert.DoesNotContain("不能退出", printing);           // 不是拦着他，是问一句
+        // 第 110 棒：这一段只剩导出在用——打印那一头改成"直接拦下"（见下一条）。
+        var exporting = ExportViewModel.ComposeExitDuringJobText("导出 PNG");
+        Assert.Contains("正在导出 PNG", exporting);
+        Assert.Contains("已经送进打印机的页会继续打完", exporting);
+        Assert.Contains("「确定」= 停下这个任务并退出软件", exporting);
+        Assert.Contains("「取消」= 留下", exporting);
 
         // 任务名没给也要成句，不许露出"正在，现在退出"这种半截话
         Assert.Contains("正在输出", ExportViewModel.ComposeExitDuringJobText(null));
-        Assert.Contains("正在导出 PNG", ExportViewModel.ComposeExitDuringJobText("导出 PNG"));
     }
 
     [Fact]
-    public void 确认框接在主窗口关闭那一步_没在输出时不多问一句()
+    public void 打印输送中退出_不是问一句而是直接拦下并指向长按停止()
+    {
+        // 用户 2026-12-19：「输送打印的时候不能退出软件……要长按按键 2 秒才能停止输送打印」
+        var blocked = ExportViewModel.ComposeExitBlockedDuringPrintText();
+        Assert.Contains("正在输送", blocked);
+        Assert.Contains("不能退出软件", blocked);
+        Assert.Contains(ExportViewModel.HoldStopButtonText, blocked);   // 指向那颗要长按的键
+        Assert.Contains("确认", blocked);
+        Assert.DoesNotContain("「确定」= 停下这个任务并退出软件", blocked);   // 不许再把"停+退出"做成一颗键
+    }
+
+    [Fact]
+    public void 关窗那一步_打印一律拦下_导出才问确定取消()
     {
         var code = RepoFile("src", "LabelGou.App", "MainWindow.xaml.cs");
 
         var guard = code.IndexOf("protected override void OnClosing", StringComparison.Ordinal);
-        var busy = code.IndexOf("_viewModel.Export.IsBusy", StringComparison.Ordinal);
-        var cancelClose = code.IndexOf("e.Cancel = true", StringComparison.Ordinal);
-        var stopJob = code.IndexOf("_viewModel.Export.Cancel()", StringComparison.Ordinal);
-        var raise = code.IndexOf("base.OnClosing(e)", StringComparison.Ordinal);
-        Assert.True(guard > 0 && busy > guard, "关闭那一步没问「正在输出」这一态");
-        Assert.True(cancelClose > busy && stopJob > cancelClose, "确认之后没去停当前任务");
+        var printing = code.IndexOf("_viewModel.Export.IsPrinting", StringComparison.Ordinal);
+        var exportBusy = code.IndexOf("_viewModel.Export.IsBusy", StringComparison.Ordinal);
+        Assert.True(guard > 0 && printing > guard, "关窗那一步没先判「正在输送打印」这一态");
+        Assert.True(exportBusy > printing, "打印分支必须排在导出分支之前");
+
+        // 打印分支：拦下 + 单键告知；里面不许出现"停任务再退出"那只手
+        var printBranch = code.Substring(printing, exportBusy - printing);
+        Assert.Contains("e.Cancel = true", printBranch);
+        Assert.Contains("MessageBoxButton.OK,", printBranch);
+        Assert.DoesNotContain("Export.Cancel()", printBranch);
+
+        // 导出分支保留第 90 棒③的原样：确定=停+退出，取消=留下
+        var exportBranch = code.Substring(exportBusy);
+        var cancelClose = exportBranch.IndexOf("e.Cancel = true", StringComparison.Ordinal);
+        var stopJob = exportBranch.IndexOf("_viewModel.Export.Cancel()", StringComparison.Ordinal);
+        var raise = exportBranch.IndexOf("base.OnClosing(e)", StringComparison.Ordinal);
+        Assert.True(cancelClose >= 0 && stopJob > cancelClose, "导出确认之后没去停当前任务");
         // 「取消」这一条路必须压根不 raise Closing：那条 SaveAiDock 只在真要关窗时该写盘
         Assert.True(raise > stopJob, "base.OnClosing 排在了确认之前？那等于留下也把停靠宽度写了盘");
-        Assert.Contains("MessageBoxButton.OKCancel", code);      // 他要的就是 确定／取消 这一对
+        Assert.Contains("MessageBoxButton.OKCancel", code);
+
+        // 简洁版壳窗同一条规矩：回专业版不算退出（不许拦），直接关窗才拦
+        var shell = RepoFile("src", "LabelGou.App", "SimpleMainWindow.xaml.cs");
+        var switchGuard = shell.IndexOf("if (SwitchingToPro)", StringComparison.Ordinal);
+        var shellPrint = shell.IndexOf("_vm.Export.IsPrinting", StringComparison.Ordinal);
+        Assert.True(switchGuard > 0 && shellPrint > switchGuard, "简洁版没先把「回专业版」放行再判打印");
+
+        // 两个窗口共用同一颗长按停止键；打印中才要求长按
+        var stopControl = RepoFile("src", "LabelGou.App", "Controls", "StopDeliveryButton.xaml");
+        Assert.Contains("HoldRequired=\"{Binding Export.IsPrinting}\"", stopControl);
+        Assert.Contains("HoldSeconds=\"2\"", stopControl);
+        Assert.Contains("StopDeliveryButton", RepoFile("src", "LabelGou.App", "MainWindow.xaml"));
+        Assert.Contains("StopDeliveryButton", RepoFile("src", "LabelGou.App", "SimpleMainWindow.xaml"));
 
         var app = RepoFile("src", "LabelGou.App", "App.xaml.cs");
         Assert.Contains("ImportCache.Clear()", app);             // 退出清缓存（用户点名的另一半）
+        Assert.Contains("InstanceGuard.AnyOtherRunning()", app); // 第 110 棒：多开时只让最后一个退出的实例收尾
     }
 
     private static string RepoFile(params string[] parts)
